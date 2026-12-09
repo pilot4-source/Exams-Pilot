@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import BlogClient from "./blog-client";
-import blogs from "@/data/blogs.json";
+import { getAllBlogs } from "@/lib/blogs-db";
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Certification Blog | ExamsPilot",
@@ -32,6 +34,7 @@ export const metadata: Metadata = {
   }
 };
 
-export default function BlogPage() {
+export default async function BlogPage() {
+  const blogs = await getAllBlogs();
   return <BlogClient blogs={blogs} />;
 }

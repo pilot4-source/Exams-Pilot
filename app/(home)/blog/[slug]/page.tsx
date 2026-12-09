@@ -11,7 +11,9 @@ import {
   BookOpen,
   Tag
 } from "lucide-react";
-import blogs from "@/data/blogs.json";
+import { getAllBlogs, getBlogBySlug } from "@/lib/blogs-db";
+
+export const revalidate = 60;
 
 type BlogSection = {
   heading: string;
@@ -40,12 +42,9 @@ type BlogDetailPageProps = {
   }>;
 };
 
-function getBlogBySlug(slug: string): Blog | undefined {
-  return (blogs as Blog[]).find((blog) => blog.slug === slug);
-}
-
 export async function generateStaticParams() {
-  return (blogs as Blog[]).map((blog) => ({
+  const blogs = await getAllBlogs();
+  return blogs.map((blog) => ({
     slug: blog.slug
   }));
 }
@@ -54,7 +53,7 @@ export async function generateMetadata({
   params
 }: BlogDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const blog = getBlogBySlug(slug);
+  const blog = await getBlogBySlug(slug);
 
   if (!blog) {
     return {
@@ -90,17 +89,19 @@ export async function generateMetadata({
 
 export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
   const { slug } = await params;
-  const blog = getBlogBySlug(slug);
+  const blog = await getBlogBySlug(slug);
 
   if (!blog) {
     notFound();
   }
 
-  const relatedBlogs = (blogs as Blog[])
+  const blogs = await getAllBlogs();
+
+  const relatedBlogs = blogs
     .filter((item) => item.slug !== blog.slug && item.category === blog.category)
     .slice(0, 3);
 
-  const fallbackRelatedBlogs = (blogs as Blog[])
+  const fallbackRelatedBlogs = blogs
     .filter((item) => item.slug !== blog.slug)
     .slice(0, 3);
 
