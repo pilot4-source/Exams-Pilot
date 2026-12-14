@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase/client";
 export type Field = {
   name: string;
   label: string;
-  type?: "text" | "textarea" | "number" | "date" | "select" | "csv" | "json";
+  type?: "text" | "textarea" | "number" | "date" | "select" | "csv" | "json" | "image" | "blogtext";
   required?: boolean;
   options?: { value: string; label: string }[];
 };
@@ -26,10 +26,47 @@ type Props = {
 type Row = Record<string, any>;
 const PAGE_SIZE = 25;
 
+// Blog content: JSON <-> saada text ("## Heading" aur paragraphs)
+function sectionsToText(value: any): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((s: any) => {
+      if (typeof s === "string") return s;
+      const p = s?.paragraphs ?? s?.paragraph ?? s?.body ?? s?.text;
+      const paras = Array.isArray(p) ? p : typeof p === "string" ? [p] : [];
+      return `## ${s?.heading ?? s?.title ?? ""}\n\n${paras.join("\n\n")}`;
+    })
+    .join("\n\n");
+}
+
+function textToSections(text: string) {
+  const sections: { heading: string; paragraphs: string[] }[] = [];
+  let current: { heading: string; paragraphs: string[] } | null = null;
+  for (const block of text.replace(/\r\n/g, "\n").split(/\n\s*\n/)) {
+    const b = block.trim();
+    if (!b) continue;
+    if (b.startsWith("## ")) {
+      const [first, ...rest] = b.split("\n");
+      current = { heading: first.replace(/^##\s*/, "").trim(), paragraphs: [] };
+      sections.push(current);
+      const tail = rest.join(" ").trim();
+      if (tail) current.paragraphs.push(tail);
+    } else {
+      if (!current) {
+        current = { heading: "Introduction", paragraphs: [] };
+        sections.push(current);
+      }
+      current.paragraphs.push(b.replace(/\n/g, " "));
+    }
+  }
+  return sections;
+}
+
 function toForm(field: Field, value: any): string {
   if (value === null || value === undefined) return "";
   if (field.type === "csv") return Array.isArray(value) ? value.join(", ") : "";
   if (field.type === "json") return JSON.stringify(value, null, 2);
+  if (field.type === "blogtext") return sectionsToText(value);
   return String(value);
 }
 
@@ -37,6 +74,7 @@ function fromForm(field: Field, value: string): any {
   if (field.type === "number") return value === "" ? null : Number(value);
   if (field.type === "csv") return value.split(",").map((s) => s.trim()).filter(Boolean);
   if (field.type === "json") return value.trim() ? JSON.parse(value) : [];
+  if (field.type === "blogtext") return textToSections(value);
   if (field.type === "date") return value || null;
   return value === "" ? null : value;
 }
@@ -54,6 +92,28 @@ export default function AdminCrud({
   const [editingId, setEditingId] = useState<string | null>(null); // "new" ya row id
   const [form, setForm] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
+
+  const uploadImage = async (fieldName: string, file: File) => {
+    setUploading(fieldName);
+    try {
+      const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
+      const base =
+        file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "image";
+      const path = `${Date.now()}-${base}.${ext}`;
+      const { error } = await supabase.storage
+        .from("blog-images")
+        .upload(path, file, { cacheControl: "31536000", upsert: false });
+      if (error) throw error;
+      const { data } = supabase.storage.from("blog-images").getPublicUrl(path);
+      setForm((p) => ({ ...p, [fieldName]: data.publicUrl }));
+      toast.success("Image upload ho gayi");
+    } catch (err: any) {
+      toast.error(err.message || "Image upload nahi hui");
+    } finally {
+      setUploading(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -189,10 +249,32 @@ export default function AdminCrud({
             {fields.map((f) => (
               <div key={f.name}>
                 <label className="mb-1 block text-sm font-medium">{f.label}</label>
-                {f.type === "textarea" || f.type === "json" ? (
+                {f.type === "image" ? (
+                  <div className="space-y-2">
+                    <input
+                      className={input}
+                      placeholder="Upload karein ya /blogs/file.jpg likhein"
+                      value={form[f.name] ?? ""}
+                      onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
+                    />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) uploadImage(f.name, file);
+                      }}
+                    />
+                    {uploading === f.name && <p className="text-xs text-slate-500">Uploading...</p>}
+                    {form[f.name] && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={form[f.name]} alt="preview" className="h-24 rounded border object-cover" />
+                    )}
+                  </div>
+                ) : f.type === "textarea" || f.type === "json" || f.type === "blogtext" ? (
                   <textarea
                     className={input + (f.type === "json" ? " font-mono" : "")}
-                    rows={f.type === "json" ? 10 : 4}
+                    rows={f.type === "json" ? 10 : f.type === "blogtext" ? 18 : 4}
                     required={f.required}
                     value={form[f.name] ?? ""}
                     onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
@@ -214,6 +296,11 @@ export default function AdminCrud({
                   />
                 )}
                 {f.type === "csv" && <p className="mt-1 text-xs text-slate-500">Comma se alag karein</p>}
+                {f.type === "blogtext" && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Heading ke liye line ki shuruaat mein "## " likhein. Paragraphs ke darmiyan ek khaali line chhorein.
+                  </p>
+                )}
               </div>
             ))}
             <div className="flex justify-end gap-3">

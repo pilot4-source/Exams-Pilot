@@ -19,11 +19,11 @@ export default function BlogsAdmin() {
         { name: "author", label: "Author" },
         { name: "date", label: "Date", type: "date" },
         { name: "read_time", label: "Read time (e.g. 6 min read)" },
-        { name: "image", label: "Image path (e.g. /blogs/ccna-guide.jpg)" },
+        { name: "image", label: "Image (upload karein)", type: "image" },
         { name: "meta_title", label: "Meta Title" },
         { name: "meta_description", label: "Meta Description", type: "textarea" },
         { name: "keywords", label: "Keywords", type: "csv" },
-        { name: "content", label: "Content (JSON)", type: "json" },
+        { name: "content", label: "Content", type: "blogtext" },
       ]}
     />
   );
