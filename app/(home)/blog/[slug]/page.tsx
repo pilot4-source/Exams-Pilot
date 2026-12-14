@@ -201,14 +201,28 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
                 </div>
 
                 <div className="space-y-4">
-                  {section.paragraphs.map((paragraph) => (
-                    <p
-                      key={paragraph}
-                      className="text-base leading-8 text-slate-700"
-                    >
-                      {paragraph}
-                    </p>
-                  ))}
+                  {section.paragraphs.map((paragraph, pIndex) => {
+                    // "### Sawal" wali lines ko chhoti heading ki tarah dikhao
+                    const sub = paragraph.match(/^#{3,6}\s+([\s\S]*)$/);
+                    if (sub) {
+                      return (
+                        <h3
+                          key={`${pIndex}-${paragraph}`}
+                          className="pt-3 text-xl font-bold text-slate-950"
+                        >
+                          {sub[1]}
+                        </h3>
+                      );
+                    }
+                    return (
+                      <p
+                        key={`${pIndex}-${paragraph}`}
+                        className="text-base leading-8 text-slate-700"
+                      >
+                        {paragraph}
+                      </p>
+                    );
+                  })}
                 </div>
               </section>
             ))}
