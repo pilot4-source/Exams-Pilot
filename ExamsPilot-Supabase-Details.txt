@@ -1,0 +1,65 @@
+﻿EXAMSPILOT SUPABASE DIAGNOSTIC
+
+--- PACKAGE DEPENDENCIES ---
+
+
+@fortawesome/fontawesome-svg-core   : ^7.1.0
+@fortawesome/free-brands-svg-icons  : ^7.1.0
+@fortawesome/free-regular-svg-icons : ^7.1.0
+@fortawesome/free-solid-svg-icons   : ^7.1.0
+@fortawesome/react-fontawesome      : ^3.1.0
+@paypal/react-paypal-js             : ^8.9.2
+@prisma/client                      : ^5.19.0
+@radix-ui/react-accordion           : ^1.2.12
+@radix-ui/react-slot                : ^1.2.3
+@stripe/react-stripe-js             : ^5.2.0
+@stripe/stripe-js                   : ^8.1.0
+@supabase/ssr                       : ^0.12.7
+@supabase/supabase-js               : ^2.119.2
+class-variance-authority            : ^0.7.1
+clsx                                : ^2.1.1
+country-list                        : ^2.4.1
+dotenv                              : ^17.2.3
+gsap                                : ^3.15.0
+jimp                                : ^0.22.12
+lucide-react                        : ^0.544.0
+next                                : ^16.0.8
+next-sitemap                        : ^4.2.3
+nextjs-toploader                    : ^3.9.17
+nodemailer                          : ^7.0.9
+react                               : ^19.2.1
+react-dom                           : ^19.2.1
+react-google-recaptcha              : ^3.1.0
+react-hot-toast                     : ^2.6.0
+react-select                        : ^5.10.2
+react-slick                         : ^0.31.0
+slick-carousel                      : ^1.8.1
+stripe                              : ^19.1.0
+swiper                              : ^12.0.3
+tailwind-merge                      : ^3.3.1
+world-countries                     : ^5.1.0
+
+
+
+
+
+--- SUPABASE FILE REFERENCES ---
+D:\Projects@\ExamsPilot\ExamsPilot\package.json:24 "@supabase/ssr": "^0.12.7",
+D:\Projects@\ExamsPilot\ExamsPilot\package.json:25 "@supabase/supabase-js": "^2.119.2",
+D:\Projects@\ExamsPilot\ExamsPilot\app\admin\layout.tsx:15 supabase.auth.getSession().then(({ data }) => {
+D:\Projects@\ExamsPilot\ExamsPilot\app\admin\layout.tsx:25 await supabase.auth.signOut();
+D:\Projects@\ExamsPilot\ExamsPilot\app\admin\exams\page.tsx:14 supabase.from("vendors").select("id,name").order("name").limit(2000).then(({ data }) =>
+D:\Projects@\ExamsPilot\ExamsPilot\app\admin\login\page.tsx:15 const { error } = await supabase.auth.signInWithPassword({ email, password });
+D:\Projects@\ExamsPilot\ExamsPilot\components\admin\AdminCrud.tsx:157 ? await supabase.from(table).insert(payload)
+D:\Projects@\ExamsPilot\ExamsPilot\components\admin\AdminCrud.tsx:158 : await supabase.from(table).update(payload).eq("id", editingId);
+D:\Projects@\ExamsPilot\ExamsPilot\components\admin\AdminCrud.tsx:172 const { error } = await supabase.from(table).delete().eq("id", row.id);
+D:\Projects@\ExamsPilot\ExamsPilot\lib\supabase\client.ts:1 import { createBrowserClient } from "@supabase/ssr";
+D:\Projects@\ExamsPilot\ExamsPilot\lib\supabase\client.ts:3 export const supabase = createBrowserClient(
+D:\Projects@\ExamsPilot\ExamsPilot\lib\supabase\public.ts:1 import { createClient } from "@supabase/supabase-js";
+D:\Projects@\ExamsPilot\ExamsPilot\lib\supabase\public.ts:4 export const supabasePublic = createClient(
+
+--- POSSIBLE SUPABASE FILES ---
+D:\Projects@\ExamsPilot\ExamsPilot\app\(home)\blog\blog-client.tsx
+D:\Projects@\ExamsPilot\ExamsPilot\app\(home)\exams\vendors-client.tsx
+D:\Projects@\ExamsPilot\ExamsPilot\app\(home)\exams\[vendor]\vendor-client.tsx
+D:\Projects@\ExamsPilot\ExamsPilot\lib\supabase\client.ts

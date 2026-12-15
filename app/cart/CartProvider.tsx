@@ -2,7 +2,8 @@
 
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 
-type CartItem = {
+export type CartItem = {
+  vendorSlug: string;
   slug: string;
   title: string;
   code: string;
@@ -23,14 +24,13 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
 
-  // Load from localStorage
   useEffect(() => {
     try {
       const saved = localStorage.getItem("cart");
       if (saved) {
         const parsed: CartItem[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setItems(parsed.map(p => ({ ...p, qty: 1 }))); // normalize
+        if (Array.isArray(parsed)) {
+          setItems(parsed.filter(p => typeof p.vendorSlug === "string" && p.vendorSlug.length > 0).map(p => ({ ...p, qty: 1 })));
         }
       }
     } catch (e) {
@@ -38,30 +38,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const saveCart = (newItems: CartItem[]) => {
-    setItems(newItems);
-    localStorage.setItem("cart", JSON.stringify(newItems));
-  };
-
-  // Add item to cart - if item with same slug exists, replace it; otherwise add new item
   const add = useCallback((item: CartItem) => {
     setItems(prev => {
-      // Remove any existing item with the same slug
-      const filtered = prev.filter(p => p.slug !== item.slug);
-      // Add the new item
-      const newItems = [...filtered, { ...item, qty: 1 }];
-      localStorage.setItem("cart", JSON.stringify(newItems));
-      return newItems;
+      const filtered = prev.filter(
+        p => !(p.vendorSlug === item.vendorSlug && p.slug === item.slug)
+      );
+      const next = [...filtered, { ...item, qty: 1 }];
+      localStorage.setItem("cart", JSON.stringify(next));
+      return next;
     });
   }, []);
 
-  
-
   const remove = useCallback((slug: string) => {
-    setItems((prev) => {
-      const newItems = prev.filter((p) => p.slug !== slug);
-      localStorage.setItem("cart", JSON.stringify(newItems));
-      return newItems;
+    setItems(prev => {
+      const next = prev.filter(p => p.slug !== slug);
+      localStorage.setItem("cart", JSON.stringify(next));
+      return next;
     });
   }, []);
 
@@ -70,7 +62,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem("cart");
   }, []);
 
-  const total = items.reduce((sum, item) => sum + (item.price * item.qty), 0);
+  const total = items.reduce((sum, item) => sum + item.price * item.qty, 0);
 
   return (
     <CartContext.Provider value={{ items, add, remove, clear, total }}>
@@ -81,8 +73,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
 export function useCart() {
   const context = useContext(CartContext);
-  if (!context) {
-    throw new Error("useCart must be used within a CartProvider");
-  }
+  if (!context) throw new Error("useCart must be used within a CartProvider");
   return context;
 }

@@ -365,6 +365,7 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
 
                     <div className="w-full sm:w-auto">
                       <AddToCartButton
+                        vendorSlug={exam.vendor}
                         slug={exam.slug}
                         title={`${exam.examtitle} – ${selectedFormat}`}
                         code={exam.examcode}

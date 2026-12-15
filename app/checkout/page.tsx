@@ -1,8 +1,20 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
-import { ShoppingCart, Trash2, Tag, ShieldCheck, ArrowRight } from "lucide-react";
+import {
+  ShoppingCart,
+  Trash2,
+  ShieldCheck,
+  ArrowRight,
+  Loader2,
+} from "lucide-react";
+import {
+  PayPalScriptProvider,
+  PayPalButtons,
+  FUNDING,
+  usePayPalScriptReducer,
+} from "@paypal/react-paypal-js";
 import { useCart } from "@/app/cart/CartProvider";
 import { Button } from "@/components/ui/button";
 
@@ -18,17 +30,167 @@ const SESSION_KEY = "auth_session";
 const COUPON_KEY = "checkout_coupon";
 const TOTALS_KEY = "checkout_totals";
 
+// PayPal tab hi dikhega jab Client ID maujood ho (band karna ho to NEXT_PUBLIC_ENABLE_PAYPAL=false)
+const PAYPAL_CLIENT_ID = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID ?? "";
+const ENABLE_PAYPAL =
+  !!PAYPAL_CLIENT_ID && process.env.NEXT_PUBLIC_ENABLE_PAYPAL !== "false";
+
+// Module level par rakha hai taake har render par PayPal script dobara load na ho
+const PAYPAL_OPTIONS = {
+  clientId: PAYPAL_CLIENT_ID,
+  currency: "USD",
+  intent: "capture",
+  components: "buttons",
+  disableFunding: "paylater",
+  enableFunding: "card",
+} as const;
+
 const fmt = (n: number) => `$${n.toFixed(2)} USD`;
 
-function isAuthed() {
+function getSessionEmail(): string | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
-    return !!raw && !!JSON.parse(raw)?.email;
+    return raw ? JSON.parse(raw)?.email ?? null : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+function isAuthed() {
+  return !!getSessionEmail();
+}
+
+/* ---------------------------------------------------------------- */
+/*  PayPal buttons (existing /api/paypal/create-order aur capture-order use hote hain) */
+/* ---------------------------------------------------------------- */
+type PayPalCheckoutProps = {
+  items: CartItem[];
+  email: string | null;
+  subtotal: number;
+  discount: number;
+  total: number;
+  coupon: string | null;
+  setError: Dispatch<SetStateAction<string | null>>;
+  onSuccess: () => void;
+};
+
+function PayPalCheckout({
+  items,
+  email,
+  subtotal,
+  discount,
+  total,
+  coupon,
+  setError,
+  onSuccess,
+}: PayPalCheckoutProps) {
+  const [{ isPending }] = usePayPalScriptReducer();
+
+  const createOrder = async () => {
+    setError(null);
+
+    const res = await fetch("/api/paypal/create-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items,
+        siteUserEmail: email,
+        subtotal,
+        discount,
+        total,
+        coupon,
+      }),
+    });
+
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok || !data?.id) {
+      setError("We could not start the payment. Please try again.");
+      throw new Error("PayPal create-order failed");
+    }
+
+    return data.id as string;
+  };
+
+  const onApprove = async (data: { orderID: string }) => {
+    try {
+      const res = await fetch("/api/paypal/capture-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderID: data.orderID,
+          siteUserEmail: email,
+          items,
+        }),
+      });
+
+      const result = await res.json().catch(() => null);
+
+      if (res.ok && result?.success) {
+        onSuccess();
+      } else {
+        setError(
+          "Your payment could not be completed. If money was deducted, contact support@examspilot.com with your PayPal receipt."
+        );
+      }
+    } catch {
+      setError(
+        "Something went wrong while confirming your payment. Please contact support@examspilot.com before trying again."
+      );
+    }
+  };
+
+  const onCancel = () => {
+    setError("Payment was cancelled. You have not been charged.");
+  };
+
+  const onError = () => {
+    setError((prev) =>
+      prev ?? "Payment could not be processed. Please try again."
+    );
+  };
+
+  return (
+    <div className="mt-5 space-y-4">
+      {isPending && (
+        <div className="flex items-center justify-center gap-2 py-6 text-sm font-semibold text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading payment options...
+        </div>
+      )}
+
+      <div>
+        <p className="mb-2 text-sm font-semibold text-slate-700">
+          Pay with PayPal
+        </p>
+        <PayPalButtons
+          fundingSource={FUNDING.PAYPAL}
+          style={{ layout: "vertical", shape: "pill", label: "paypal" }}
+          forceReRender={[total, items.length, email]}
+          createOrder={createOrder}
+          onApprove={onApprove}
+          onCancel={onCancel}
+          onError={onError}
+        />
+      </div>
+
+      <div>
+        <p className="mb-2 text-sm font-semibold text-slate-700">
+          Pay with Debit or Credit Card
+        </p>
+        <PayPalButtons
+          fundingSource={FUNDING.CARD}
+          style={{ layout: "vertical", shape: "rect", label: "pay" }}
+          forceReRender={[total, items.length, email]}
+          createOrder={createOrder}
+          onApprove={onApprove}
+          onCancel={onCancel}
+          onError={onError}
+        />
+      </div>
+    </div>
+  );
+}
 export default function CheckoutPage() {
   const router = useRouter();
   const { items, remove } = useCart();
@@ -36,6 +198,10 @@ export default function CheckoutPage() {
   const [coupon, setCoupon] = useState("");
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
   const [discount, setDiscount] = useState(0);
+
+  const [authed, setAuthed] = useState(false);
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
 
   const uniqueItems = useMemo<CartItem[]>(() => {
     const map = new Map<string, CartItem>();
@@ -73,7 +239,7 @@ export default function CheckoutPage() {
       const discountAmount = subtotal * 0.2;
 
       setDiscount(discountAmount);
-      setCouponMsg(`Coupon applied: 20% off (−${fmt(discountAmount)})`);
+      setCouponMsg(`Coupon applied: 20% off (âˆ’${fmt(discountAmount)})`);
 
       if (typeof window !== "undefined") {
         localStorage.setItem(
@@ -90,6 +256,13 @@ export default function CheckoutPage() {
       }
     }
   };
+
+  // Login check (sirf browser mein, localStorage se)
+  useEffect(() => {
+    const email = getSessionEmail();
+    setAuthed(!!email);
+    setSessionEmail(email);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -112,13 +285,20 @@ export default function CheckoutPage() {
 
       setDiscount(discountAmount);
       setCouponMsg(
-        `Coupon applied: ${saved.percent * 100}% off (−${fmt(discountAmount)})`
+        `Coupon applied: ${saved.percent * 100}% off (âˆ’${fmt(discountAmount)})`
       );
     } catch {
       localStorage.removeItem(COUPON_KEY);
     }
   }, [subtotal]);
 
+  const goToLogin = () => {
+    router.push(
+      `/login?next=${encodeURIComponent("/checkout")}&msg=login_required`
+    );
+  };
+
+  // Purana tareeqa: payment page par jao (PayPal band ho tab kaam aata hai)
   const handleCheckout = () => {
     if (!isAuthed()) {
       router.push(
@@ -144,13 +324,20 @@ export default function CheckoutPage() {
     router.push("/checkout/payment");
   };
 
+  // Payment kamyab: coupon saaf karo, success page cart khud khaali karta hai
+  const handlePaymentSuccess = () => {
+    try {
+      localStorage.removeItem(COUPON_KEY);
+      localStorage.removeItem(TOTALS_KEY);
+    } catch {
+      /* ignore */
+    }
+    router.push("/checkout/success");
+  };
+
   return (
     <main className="min-h-screen w-full bg-slate-50">
       <section className="relative w-full overflow-hidden py-10 sm:py-12 lg:py-16">
-        {/* Background Glow */}
-        
-        
-
         {/* Same alignment as navbar */}
         <div className="relative mx-auto w-full max-w-[1440px] px-4 sm:px-6 md:px-8 lg:px-10 xl:px-14">
           {/* Header */}
@@ -169,8 +356,6 @@ export default function CheckoutPage() {
                   Order
                 </span>
               </h1>
-
-        
             </div>
 
             {!isEmpty && (
@@ -180,7 +365,6 @@ export default function CheckoutPage() {
               </div>
             )}
           </header>
-
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,0.75fr)] lg:items-start xl:gap-8">
             {/* Left Items */}
@@ -238,7 +422,7 @@ export default function CheckoutPage() {
                         </h2>
 
                         <p className="mt-2 text-sm font-medium leading-6 text-slate-500">
-                          Instant digital download · One-time purchase · Lifetime
+                          Instant digital download Â· One-time purchase Â· Lifetime
                           access.
                         </p>
 
@@ -280,15 +464,10 @@ export default function CheckoutPage() {
                 <h3 className="text-2xl font-extrabold text-slate-950">
                   Order Summary
                 </h3>
-
               </div>
 
               {/* Coupon */}
               <div>
-         
-
-           
-
                 {couponMsg && (
                   <p
                     className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold ${
@@ -319,27 +498,94 @@ export default function CheckoutPage() {
                       Discount
                     </span>
                     <span className="text-sm font-bold text-green-700">
-                      −{fmt(discount)}
+                      âˆ’{fmt(discount)}
                     </span>
                   </div>
                 )}
+
+                <div className="flex items-center justify-between bg-white px-4 py-4">
+                  <span className="text-sm font-extrabold text-slate-950">
+                    Total
+                  </span>
+                  <span className="text-xl font-extrabold text-slate-950">
+                    {fmt(total)}
+                  </span>
+                </div>
               </div>
 
-              <Button
-                onClick={handleCheckout}
-                disabled={isEmpty}
-                className="mt-5 h-12 w-full cursor-pointer rounded-full !bg-[#65be08] text-sm font-bold text-white shadow-sm transition-all duration-300 hover:!bg-[#229d13] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {isEmpty ? (
-                  "Add items to continue"
+              {/* Payment area */}
+              {ENABLE_PAYPAL ? (
+                isEmpty ? (
+                  <Button
+                    disabled
+                    className="mt-5 h-12 w-full rounded-full !bg-[#65be08] text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Add items to continue
+                  </Button>
+                ) : !authed ? (
+                  <div className="mt-5 space-y-3">
+                    <Button
+                      onClick={goToLogin}
+                      className="h-12 w-full cursor-pointer rounded-full !bg-[#65be08] text-sm font-bold text-white shadow-sm transition-all duration-300 hover:!bg-[#229d13] hover:shadow-md"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        Login to pay with PayPal
+                        <ArrowRight className="h-4 w-4" />
+                      </span>
+                    </Button>
+                    <p className="text-center text-xs font-semibold text-slate-400">
+                      Please log in so we can email your PDF files.
+                    </p>
+                  </div>
                 ) : (
-                  <span className="inline-flex items-center gap-2 cursor-pointer">
-                    Continue to payment
-                    <ArrowRight className="h-4 w-4" />
-                  </span>
-                )}
-              </Button>
+                  <PayPalScriptProvider options={PAYPAL_OPTIONS}>
+                    <PayPalCheckout
+                      items={uniqueItems}
+                      email={sessionEmail}
+                      subtotal={subtotal}
+                      discount={discount}
+                      total={total}
+                      coupon={coupon.trim().toUpperCase() || null}
+                      setError={setPayError}
+                      onSuccess={handlePaymentSuccess}
+                    />
+                  </PayPalScriptProvider>
+                )
+              ) : (
+                <Button
+                  onClick={handleCheckout}
+                  disabled={isEmpty}
+                  className="mt-5 h-12 w-full cursor-pointer rounded-full !bg-[#65be08] text-sm font-bold text-white shadow-sm transition-all duration-300 hover:!bg-[#229d13] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isEmpty ? (
+                    "Add items to continue"
+                  ) : (
+                    <span className="inline-flex items-center gap-2 cursor-pointer">
+                      Continue to payment
+                      <ArrowRight className="h-4 w-4" />
+                    </span>
+                  )}
+                </Button>
+              )}
 
+              {payError && (
+                <p
+                  role="alert"
+                  className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold leading-5 text-red-600"
+                >
+                  {payError}
+                </p>
+              )}
+
+              {ENABLE_PAYPAL && !isEmpty && (
+                <div className="mt-5 flex items-start gap-3 rounded-2xl bg-[#65be08]/10 px-4 py-3 text-xs font-semibold leading-5 text-[#229d13]">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    Secure payment powered by PayPal Â· Your PDFs are emailed
+                    within 24 hours.
+                  </span>
+                </div>
+              )}
             </aside>
           </div>
         </div>
@@ -347,3 +593,4 @@ export default function CheckoutPage() {
     </main>
   );
 }
+

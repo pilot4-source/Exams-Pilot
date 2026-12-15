@@ -1,87 +1,149 @@
-// app/api/paypal/create-order/route.ts
 import { NextResponse } from "next/server";
 import { paypalBase, paypalAuthHeader } from "@/lib/paypal";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 
-type Item = {
-  title: string;
-  price: number;
-  qty?: number;
-  code?: string;
-  slug: string;
+type RequestItem = {
+  vendorSlug?: unknown;
+  slug?: unknown;
 };
 
+const cents = (value: number) => Math.round(value * 100);
+const money = (value: number) => (value / 100).toFixed(2);
+
 export async function POST(req: Request) {
-  const {
-    items = [],
-    siteUserEmail,
-    subtotal,
-    discount,
-    total,
-  } = await req.json();
+  try {
+    const body = await req.json();
+    const email = typeof body.siteUserEmail === "string" ? body.siteUserEmail.trim().toLowerCase() : "";
+    const couponInput = typeof body.coupon === "string" ? body.coupon.trim().toUpperCase() : "";
 
-  // 1) Calculate total from items as a safe fallback
-  const itemsTotal = (items as Item[]).reduce(
-    (s, it) => s + Number(it.price ?? 0) * Number(it.qty ?? 1),
-    0
-  );
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "A valid customer email is required. Please sign in again." }, { status: 400 });
+    }
 
-  // 2) Gross (before discount) and discount
-  const gross = typeof subtotal === "number" ? subtotal : itemsTotal;
-  const disc = typeof discount === "number" ? discount : 0;
+    if (couponInput && couponInput !== "SAVE20") {
+      return NextResponse.json({ error: "This coupon code is not valid." }, { status: 400 });
+    }
 
-  // 3) Final total (after discount)
-  const finalTotal =
-    typeof total === "number" ? total : Math.max(0, gross - disc);
+    const requested = body.items as RequestItem[];
+    if (!Array.isArray(requested) || requested.length < 1 || requested.length > 30) {
+      return NextResponse.json({ error: "Your cart is empty or contains too many items." }, { status: 400 });
+    }
 
-  // 4) Format for PayPal (must be string with 2 decimals)
-  const amountValue = finalTotal.toFixed(2);
-  const itemTotalValue = gross.toFixed(2);
-  const discountValue = disc.toFixed(2);
+    const seen = new Set<string>();
+    const verifiedItems: Array<{
+      vendorSlug: string; slug: string; title: string; code: string;
+      price: number; qty: number;
+    }> = [];
 
-  const res = await fetch(`${paypalBase}/v2/checkout/orders`, {
-    method: "POST",
-    headers: {
-      Authorization: await paypalAuthHeader(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      intent: "CAPTURE",
-      purchase_units: [
-        {
-          custom_id: siteUserEmail || "no-login-email",
-          description: "Exam PDF Purchase",
-          amount: {
-            currency_code: "USD",
-            value: amountValue, // 👈 customer will pay this (e.g. 44.00)
-            breakdown: {
-              item_total: {
-                currency_code: "USD",
-                value: itemTotalValue, // e.g. 55.00
-              },
-              // Only send discount if > 0, to avoid PayPal complaining
-              ...(disc > 0 && {
-                discount: {
-                  currency_code: "USD",
-                  value: discountValue, // e.g. 11.00
-                },
-              }),
-            },
-          },
-          items: (items as Item[]).map((it) => ({
-            name: it.title,
-            sku: it.code || it.slug,
-            unit_amount: {
-              currency_code: "USD",
-              value: Number(it.price).toFixed(2),
-            },
-            quantity: String(it.qty ?? 1),
-          })),
+    for (const item of requested) {
+      if (
+        typeof item?.vendorSlug !== "string" || !/^[a-z0-9-]{1,100}$/i.test(item.vendorSlug) ||
+        typeof item?.slug !== "string" || !/^[a-z0-9-]{1,160}$/i.test(item.slug)
+      ) {
+        return NextResponse.json({ error: "Invalid cart item." }, { status: 400 });
+      }
+
+      const key = `${item.vendorSlug}|${item.slug}`;
+      if (seen.has(key)) {
+        return NextResponse.json({ error: "Duplicate cart item detected." }, { status: 400 });
+      }
+      seen.add(key);
+
+      const { data: exam, error } = await supabaseAdmin
+        .from("exams")
+        .select("slug, exam_title, exam_code, price, vendors!inner(slug)")
+        .eq("slug", item.slug)
+        .eq("vendors.slug", item.vendorSlug)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Catalog lookup failed:", error.message);
+        return NextResponse.json({ error: "Could not verify your cart. Please try again." }, { status: 500 });
+      }
+
+      if (!exam) {
+        return NextResponse.json({ error: "An exam in your cart is no longer available." }, { status: 400 });
+      }
+
+      const price = Number(exam.price);
+      if (!Number.isFinite(price) || price <= 0 || cents(price) <= 0) {
+        return NextResponse.json({ error: "An exam has an invalid catalog price." }, { status: 400 });
+      }
+
+      verifiedItems.push({
+        vendorSlug: item.vendorSlug,
+        slug: exam.slug,
+        title: String(exam.exam_title || exam.slug),
+        code: String(exam.exam_code || exam.slug),
+        price,
+        qty: 1,
+      });
+    }
+
+    const subtotalCents = verifiedItems.reduce((sum, item) => sum + cents(item.price), 0);
+    const discountCents = couponInput === "SAVE20" ? Math.round(subtotalCents * 0.20) : 0;
+    const totalCents = subtotalCents - discountCents;
+
+    if (totalCents <= 0) {
+      return NextResponse.json({ error: "Invalid order total." }, { status: 400 });
+    }
+
+    const purchaseUnit = {
+      custom_id: email,
+      description: "ExamsPilot Exam PDF Purchase",
+      amount: {
+        currency_code: "USD",
+        value: money(totalCents),
+        breakdown: {
+          item_total: { currency_code: "USD", value: money(subtotalCents) },
+          ...(discountCents > 0
+            ? { discount: { currency_code: "USD", value: money(discountCents) } }
+            : {}),
         },
-      ],
-    }),
-  });
+      },
+      items: verifiedItems.map(item => ({
+        name: item.title.slice(0, 127),
+        sku: item.code.slice(0, 127),
+        unit_amount: { currency_code: "USD", value: money(cents(item.price)) },
+        quantity: "1",
+      })),
+    };
 
-  const data = await res.json();
-  if (!res.ok) return NextResponse.json({ error: data }, { status: 400 });
-  return NextResponse.json({ id: data.id });
+    const paypalResponse = await fetch(`${paypalBase}/v2/checkout/orders`, {
+      method: "POST",
+      headers: {
+        Authorization: await paypalAuthHeader(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ intent: "CAPTURE", purchase_units: [purchaseUnit] }),
+    });
+
+    const paypalData = await paypalResponse.json();
+    if (!paypalResponse.ok || !paypalData?.id) {
+      console.error("PayPal create order failed:", paypalData);
+      return NextResponse.json({ error: "PayPal could not create the order. Please try again." }, { status: 502 });
+    }
+
+    const { error: insertError } = await supabaseAdmin.from("orders").insert({
+      paypal_order_id: paypalData.id,
+      customer_email: email,
+      currency: "USD",
+      subtotal: money(subtotalCents),
+      discount: money(discountCents),
+      total: money(totalCents),
+      coupon: couponInput || null,
+      status: "pending",
+      items: verifiedItems,
+    });
+
+    if (insertError) {
+      console.error("Pending order insert failed:", insertError.message);
+      return NextResponse.json({ error: "Could not save your order. Please contact support before retrying payment." }, { status: 500 });
+    }
+
+    return NextResponse.json({ id: paypalData.id });
+  } catch (error) {
+    console.error("Create order error:", error);
+    return NextResponse.json({ error: "Unable to create payment order." }, { status: 500 });
+  }
 }

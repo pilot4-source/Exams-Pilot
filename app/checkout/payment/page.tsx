@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CreditCard, ShieldCheck, ShoppingCart, Tag } from "lucide-react";
 import { useCart } from "@/app/cart/CartProvider";
-import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
+import { PayPalScriptProvider, PayPalButtons, FUNDING } from "@paypal/react-paypal-js";
 
 type CartItem = {
+  vendorSlug: string;
   slug: string;
   title: string;
   price: number;
@@ -18,30 +19,32 @@ const TOTALS_KEY = "checkout_totals";
 const fmtMoney = (n: number) => `$${n.toFixed(2)} USD`;
 
 const enableStripe = process.env.NEXT_PUBLIC_ENABLE_STRIPE === "true";
-const enablePayPal = process.env.NEXT_PUBLIC_ENABLE_PAYPAL === "true";
+const enablePayPal = !!process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID && process.env.NEXT_PUBLIC_ENABLE_PAYPAL !== "false";
 
 export default function CheckoutPaymentPage() {
   const { items, total: ctxTotal } = useCart();
 
-  const sessionEmail =
-    typeof window !== "undefined"
-      ? (() => {
-          try {
-            return (
-              JSON.parse(localStorage.getItem("auth_session") || "null")
-                ?.email ?? null
-            );
-          } catch {
-            return null;
-          }
-        })()
-      : null;
+  const [mounted, setMounted] = useState(false);
 
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+
+    try {
+      const session = JSON.parse(
+        localStorage.getItem("auth_session") || "null"
+      );
+      setSessionEmail(session?.email ?? null);
+    } catch {
+      setSessionEmail(null);
+    }
+  }, []);
   const uniqueItems = useMemo<CartItem[]>(() => {
     const map = new Map<string, CartItem>();
 
     for (const item of items as CartItem[]) {
-      map.set(item.slug, { ...item, qty: 1 });
+      map.set(`${item.vendorSlug}|${item.slug}`, { ...item, qty: 1 });
     }
 
     return Array.from(map.values());
@@ -105,6 +108,18 @@ export default function CheckoutPaymentPage() {
   }, [cartTotal]);
 
   const nothingEnabled = !enableStripe && !enablePayPal;
+
+  if (!mounted) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
+          <p className="font-semibold text-slate-700">
+            Loading your order and payment options...
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen w-full bg-slate-50">
@@ -180,7 +195,7 @@ export default function CheckoutPaymentPage() {
                     </span>
 
                     <span className="text-sm font-bold text-green-700">
-                      −{fmtMoney(discount)}
+                      âˆ’{fmtMoney(discount)}
                     </span>
                   </div>
                 )}
@@ -204,7 +219,7 @@ export default function CheckoutPaymentPage() {
 
               <div className="mt-5 flex items-start gap-3 rounded-2xl bg-[#65be08]/10 px-4 py-3 text-xs font-semibold leading-5 text-[#229d13]">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>Secure checkout · Instant access after payment.</span>
+                <span>Secure checkout Â· Instant access after payment.</span>
               </div>
             </aside>
 
@@ -245,65 +260,157 @@ export default function CheckoutPaymentPage() {
                   </div>
 
                   <PayPalScriptProvider
-                    options={{
-                      clientId:
-                        process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID ?? "",
-                      currency: "USD",
-                      intent: "capture",
-                      components: "buttons",
-                      disableFunding: "paylater",
-                    }}
-                    deferLoading={false}
-                  >
-                    <PayPalButtons
-                      style={{
-                        layout: "vertical",
-                      }}
-                      createOrder={async () => {
-                        const res = await fetch("/api/paypal/create-order", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            items: uniqueItems,
-                            siteUserEmail: sessionEmail,
-                            subtotal,
-                            discount,
-                            total: orderTotal,
-                            coupon,
-                          }),
-                        });
+  options={{
+    clientId: process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID ?? "",
+    currency: "USD",
+    intent: "capture",
+    components: "buttons",
+    disableFunding: "paylater",
+    enableFunding: "card",
+  }}
+>
+  <div className="space-y-5">
 
-                        const data = await res.json();
-                        return data.id;
-                      }}
-                      onApprove={async (data, actions) => {
-                        try {
-                          const res = await fetch("/api/paypal/capture-order", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              orderID: data.orderID,
-                              siteUserEmail: sessionEmail,
-                              items: uniqueItems,
-                            }),
-                          });
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <h3 className="mb-3 font-bold text-slate-900">
+        Pay with PayPal
+      </h3>
 
-                          const captureData = await res.json();
-                          if (captureData.success) {
-                            // Redirect to a success page
-                            localStorage.removeItem("examspilot_cart");
-                            localStorage.removeItem(TOTALS_KEY);
-                            window.location.href = "/checkout/success";
-                          } else {
-                            alert("Payment could not be completed. Please try again.");
-                          }
-                        } catch (err) {
-                          console.error("Capture error", err);
-                          alert("Something went wrong capturing the payment.");
-                        }
-                      }}
-                    />
-                  </PayPalScriptProvider>
+      <PayPalButtons
+        fundingSource={FUNDING.PAYPAL}
+        style={{
+          layout: "vertical",
+          shape: "pill",
+          label: "paypal",
+        }}
+        forceReRender={[orderTotal, uniqueItems.length, sessionEmail]}
+        createOrder={async () => {
+          const res = await fetch("/api/paypal/create-order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              items: uniqueItems,
+              siteUserEmail: sessionEmail,
+              subtotal,
+              discount,
+              total: orderTotal,
+              coupon,
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+
+          if (!res.ok || !data?.id) {
+            throw new Error(data?.error || "Could not create PayPal order.");
+          }
+
+          return data.id;
+        }}
+        onApprove={async (data) => {
+          try {
+            const res = await fetch("/api/paypal/capture-order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                orderID: data.orderID,
+                siteUserEmail: sessionEmail,
+                items: uniqueItems,
+              }),
+            });
+
+            const captureData = await res.json().catch(() => null);
+
+            if (res.ok && captureData?.success) {
+              localStorage.removeItem("cart");
+              localStorage.removeItem(TOTALS_KEY);
+              window.location.href = "/checkout/success";
+            } else {
+              alert("Payment could not be completed. Please try again.");
+            }
+          } catch (err) {
+            console.error("PayPal capture error:", err);
+            alert("Something went wrong confirming your payment.");
+          }
+        }}
+        onCancel={() => alert("Payment was cancelled.")}
+        onError={(err) => {
+          console.error("PayPal payment error:", err);
+          alert("PayPal could not process your payment.");
+        }}
+      />
+    </div>
+
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <h3 className="mb-3 font-bold text-slate-900">
+        Pay with Debit or Credit Card
+      </h3>
+
+      <PayPalButtons
+        fundingSource={FUNDING.CARD}
+        style={{
+          layout: "vertical",
+          shape: "rect",
+          label: "pay",
+        }}
+        forceReRender={[orderTotal, uniqueItems.length, sessionEmail]}
+        createOrder={async () => {
+          const res = await fetch("/api/paypal/create-order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              items: uniqueItems,
+              siteUserEmail: sessionEmail,
+              subtotal,
+              discount,
+              total: orderTotal,
+              coupon,
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+
+          if (!res.ok || !data?.id) {
+            throw new Error(data?.error || "Could not create card order.");
+          }
+
+          return data.id;
+        }}
+        onApprove={async (data) => {
+          try {
+            const res = await fetch("/api/paypal/capture-order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                orderID: data.orderID,
+                siteUserEmail: sessionEmail,
+                items: uniqueItems,
+              }),
+            });
+
+            const captureData = await res.json().catch(() => null);
+
+            if (res.ok && captureData?.success) {
+              localStorage.removeItem("cart");
+              localStorage.removeItem(TOTALS_KEY);
+              window.location.href = "/checkout/success";
+            } else {
+              alert("Card payment could not be completed. Please try again.");
+            }
+          } catch (err) {
+            console.error("Card capture error:", err);
+            alert("Something went wrong confirming your card payment.");
+          }
+        }}
+        onCancel={() => alert("Payment was cancelled.")}
+        onError={(err) => {
+          console.error("Card payment error:", err);
+          alert("Card payment could not be processed.");
+        }}
+      />
+    </div>
+
+  </div>
+</PayPalScriptProvider>
                 </div>
               )}
 
@@ -336,3 +443,4 @@ export default function CheckoutPaymentPage() {
     </main>
   );
 }
+
