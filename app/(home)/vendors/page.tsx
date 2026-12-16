@@ -1,5 +1,5 @@
-import { getVendorsDb } from "@/lib/catalog-db";
-import VendorsClient from "./vendors-client";
+﻿import { getVendorsDb } from "@/lib/catalog-db";
+import VendorsClient from "../exams/vendors-client";
 
 export const revalidate = 60;
 

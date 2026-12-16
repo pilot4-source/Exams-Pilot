@@ -1,13 +1,14 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import AdminCrud from "@/components/admin/AdminCrud";
-import { supabase } from "@/lib/supabase/client";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const SEARCH = ["exam_code", "exam_title", "slug"];
 const LABELS = { vendor: (row: any) => row.vendors?.name ?? "" };
 
 export default function ExamsAdmin() {
+  const supabase = createSupabaseBrowserClient();
   const [vendors, setVendors] = useState<{ value: string; label: string }[]>([]);
 
   useEffect(() => {

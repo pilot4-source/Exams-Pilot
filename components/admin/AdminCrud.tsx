@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { supabase } from "@/lib/supabase/client";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export type Field = {
   name: string;
@@ -83,6 +83,7 @@ export default function AdminCrud({
   table, title, fields, listColumns, searchColumns = [], orderBy = "created_at",
   select = "*", labels = {},
 }: Props) {
+  const supabase = createSupabaseBrowserClient() as any;
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -245,7 +246,7 @@ export default function AdminCrud({
       {editingId && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
           <form onSubmit={save} className="my-8 w-full max-w-2xl space-y-4 rounded bg-white p-6">
-            <h2 className="text-xl font-semibold">{editingId === "new" ? "Add" : "Edit"} — {title}</h2>
+            <h2 className="text-xl font-semibold">{editingId === "new" ? "Add" : "Edit"} â€” {title}</h2>
             {fields.map((f) => (
               <div key={f.name}>
                 <label className="mb-1 block text-sm font-medium">{f.label}</label>
