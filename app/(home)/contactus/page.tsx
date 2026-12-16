@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import toast from "react-hot-toast";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -64,12 +65,23 @@ export default function ContactPage() {
   }, []);
 
   useEffect(() => {
-    try {
-      const sess = JSON.parse(localStorage.getItem("auth_session") || "{}");
-      setCurrentUserEmail(sess?.email || "");
-    } catch {
-      setCurrentUserEmail("");
-    }
+    let active = true;
+    createSupabaseBrowserClient().auth.getUser().then(({ data, error }) => {
+      if (!active) return;
+      if (error && error.name !== "AuthSessionMissingError" && error.status !== 401) {
+        console.error("Could not verify the contact-form session.", error);
+        return;
+      }
+      setCurrentUserEmail(
+        data.user?.email_confirmed_at ? data.user.email ?? "" : "",
+      );
+    }).catch((error: unknown) => {
+      console.error("Could not verify the contact-form session.", error);
+    });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {

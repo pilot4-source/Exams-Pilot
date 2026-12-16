@@ -19,8 +19,8 @@ import {
 import { gsap } from "gsap";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/app/cart/CartProvider";
-
-const SESSION_KEY = "auth_session";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { toast } from "react-hot-toast";
 
 const LINKS = [
   { href: "/", label: "Home" },
@@ -65,7 +65,7 @@ export default function Navbar() {
   const { items } = useCart();
 
   const cartCount = useMemo(
-    () => new Set(items.map((i) => i.slug)).size,
+    () => new Set(items.map((item) => `${item.vendorSlug ?? ""}/${item.slug}`)).size,
     [items]
   );
 
@@ -246,29 +246,33 @@ export default function Navbar() {
   };
 
   useEffect(() => {
-    const read = () => {
-      try {
-        const raw = localStorage.getItem(SESSION_KEY);
-        const email = raw ? JSON.parse(raw)?.email ?? null : null;
-        setSessionEmail(email);
-      } catch {
+    let active = true;
+    const supabase = createSupabaseBrowserClient();
+    const readUser = async () => {
+      const { data, error } = await supabase.auth.getUser();
+      if (!active) return;
+      if (error && error.name !== "AuthSessionMissingError" && error.status !== 401) {
+        console.error("Could not verify the navigation session.", error);
         setSessionEmail(null);
+        return;
       }
+      setSessionEmail(
+        data.user?.email_confirmed_at ? data.user.email ?? null : null,
+      );
     };
 
-    read();
-
-    window.addEventListener("auth-session-changed", read);
-
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === SESSION_KEY) read();
-    };
-
-    window.addEventListener("storage", onStorage);
+    void readUser();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSessionEmail(
+        session?.user.email_confirmed_at ? session.user.email ?? null : null,
+      );
+    });
 
     return () => {
-      window.removeEventListener("auth-session-changed", read);
-      window.removeEventListener("storage", onStorage);
+      active = false;
+      subscription.unsubscribe();
     };
   }, []);
 
@@ -292,12 +296,22 @@ export default function Navbar() {
     return () => document.removeEventListener("click", onDocClick);
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem(SESSION_KEY);
-    window.dispatchEvent(new Event("auth-session-changed"));
-    setMenuOpen(false);
-    router.push("/");
-    router.refresh();
+  const handleLogout = async () => {
+    try {
+      const { error } = await createSupabaseBrowserClient().auth.signOut();
+      if (error) {
+        console.error("Supabase sign-out failed.", error);
+        toast.error("Could not sign out. Please try again.");
+        return;
+      }
+      setSessionEmail(null);
+      setMenuOpen(false);
+      router.push("/");
+      router.refresh();
+    } catch (error) {
+      console.error("Supabase sign-out failed.", error);
+      toast.error("Could not sign out. Please try again.");
+    }
   };
 
   useEffect(() => {

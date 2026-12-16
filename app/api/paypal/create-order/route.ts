@@ -1,149 +1,150 @@
-import { NextResponse } from "next/server";
-import { paypalBase, paypalAuthHeader } from "@/lib/paypal";
-import { supabaseAdmin } from "@/lib/supabase/admin";
+import { randomUUID } from "node:crypto";
+import type { Json } from "@/lib/supabase/database.types";
+import {
+  CheckoutInputError,
+  createCheckoutQuote,
+  formatUsd,
+  parseRequestedItems,
+  readJsonBody,
+} from "@/lib/checkout";
+import { createPayPalOrder, getPayPalAccessToken, getPayPalConfig, PayPalApiError } from "@/lib/paypal";
+import { getVerifiedSupabaseUser } from "@/lib/supabase/auth";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
-type RequestItem = {
-  vendorSlug?: unknown;
-  slug?: unknown;
-};
-
-const cents = (value: number) => Math.round(value * 100);
-const money = (value: number) => (value / 100).toFixed(2);
-
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const email = typeof body.siteUserEmail === "string" ? body.siteUserEmail.trim().toLowerCase() : "";
-    const couponInput = typeof body.coupon === "string" ? body.coupon.trim().toUpperCase() : "";
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json({ error: "A valid customer email is required. Please sign in again." }, { status: 400 });
-    }
-
-    if (couponInput && couponInput !== "SAVE20") {
-      return NextResponse.json({ error: "This coupon code is not valid." }, { status: 400 });
-    }
-
-    const requested = body.items as RequestItem[];
-    if (!Array.isArray(requested) || requested.length < 1 || requested.length > 30) {
-      return NextResponse.json({ error: "Your cart is empty or contains too many items." }, { status: 400 });
-    }
-
-    const seen = new Set<string>();
-    const verifiedItems: Array<{
-      vendorSlug: string; slug: string; title: string; code: string;
-      price: number; qty: number;
-    }> = [];
-
-    for (const item of requested) {
-      if (
-        typeof item?.vendorSlug !== "string" || !/^[a-z0-9-]{1,100}$/i.test(item.vendorSlug) ||
-        typeof item?.slug !== "string" || !/^[a-z0-9-]{1,160}$/i.test(item.slug)
-      ) {
-        return NextResponse.json({ error: "Invalid cart item." }, { status: 400 });
-      }
-
-      const key = `${item.vendorSlug}|${item.slug}`;
-      if (seen.has(key)) {
-        return NextResponse.json({ error: "Duplicate cart item detected." }, { status: 400 });
-      }
-      seen.add(key);
-
-      const { data: exam, error } = await supabaseAdmin
-        .from("exams")
-        .select("slug, exam_title, exam_code, price, vendors!inner(slug)")
-        .eq("slug", item.slug)
-        .eq("vendors.slug", item.vendorSlug)
-        .maybeSingle();
-
-      if (error) {
-        console.error("Catalog lookup failed:", error.message);
-        return NextResponse.json({ error: "Could not verify your cart. Please try again." }, { status: 500 });
-      }
-
-      if (!exam) {
-        return NextResponse.json({ error: "An exam in your cart is no longer available." }, { status: 400 });
-      }
-
-      const price = Number(exam.price);
-      if (!Number.isFinite(price) || price <= 0 || cents(price) <= 0) {
-        return NextResponse.json({ error: "An exam has an invalid catalog price." }, { status: 400 });
-      }
-
-      verifiedItems.push({
-        vendorSlug: item.vendorSlug,
-        slug: exam.slug,
-        title: String(exam.exam_title || exam.slug),
-        code: String(exam.exam_code || exam.slug),
-        price,
-        qty: 1,
-      });
-    }
-
-    const subtotalCents = verifiedItems.reduce((sum, item) => sum + cents(item.price), 0);
-    const discountCents = couponInput === "SAVE20" ? Math.round(subtotalCents * 0.20) : 0;
-    const totalCents = subtotalCents - discountCents;
-
-    if (totalCents <= 0) {
-      return NextResponse.json({ error: "Invalid order total." }, { status: 400 });
-    }
-
-    const purchaseUnit = {
-      custom_id: email,
-      description: "ExamsPilot Exam PDF Purchase",
-      amount: {
-        currency_code: "USD",
-        value: money(totalCents),
-        breakdown: {
-          item_total: { currency_code: "USD", value: money(subtotalCents) },
-          ...(discountCents > 0
-            ? { discount: { currency_code: "USD", value: money(discountCents) } }
-            : {}),
-        },
-      },
-      items: verifiedItems.map(item => ({
-        name: item.title.slice(0, 127),
-        sku: item.code.slice(0, 127),
-        unit_amount: { currency_code: "USD", value: money(cents(item.price)) },
-        quantity: "1",
-      })),
-    };
-
-    const paypalResponse = await fetch(`${paypalBase}/v2/checkout/orders`, {
-      method: "POST",
-      headers: {
-        Authorization: await paypalAuthHeader(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ intent: "CAPTURE", purchase_units: [purchaseUnit] }),
-    });
-
-    const paypalData = await paypalResponse.json();
-    if (!paypalResponse.ok || !paypalData?.id) {
-      console.error("PayPal create order failed:", paypalData);
-      return NextResponse.json({ error: "PayPal could not create the order. Please try again." }, { status: 502 });
-    }
-
-    const { error: insertError } = await supabaseAdmin.from("orders").insert({
-      paypal_order_id: paypalData.id,
-      customer_email: email,
-      currency: "USD",
-      subtotal: money(subtotalCents),
-      discount: money(discountCents),
-      total: money(totalCents),
-      coupon: couponInput || null,
-      status: "pending",
-      items: verifiedItems,
-    });
-
-    if (insertError) {
-      console.error("Pending order insert failed:", insertError.message);
-      return NextResponse.json({ error: "Could not save your order. Please contact support before retrying payment." }, { status: 500 });
-    }
-
-    return NextResponse.json({ id: paypalData.id });
-  } catch (error) {
-    console.error("Create order error:", error);
-    return NextResponse.json({ error: "Unable to create payment order." }, { status: 500 });
+export async function POST(request: Request) {
+  if (!isSameOrigin(request)) {
+    return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
   }
+
+  const user = await getVerifiedSupabaseUser();
+  if (!user?.email) {
+    return Response.json({ error: "Sign in with a verified email before checkout." }, { status: 401 });
+  }
+
+  let items: ReturnType<typeof parseRequestedItems>;
+  try {
+    const body = await readJsonBody(request);
+    if (!isRecord(body)) {
+      throw new CheckoutInputError("A valid cart is required.");
+    }
+    items = parseRequestedItems(body.items);
+  } catch (error) {
+    if (error instanceof CheckoutInputError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  let quote: Awaited<ReturnType<typeof createCheckoutQuote>>;
+  try {
+    quote = await createCheckoutQuote(items);
+  } catch (error) {
+    if (error instanceof CheckoutInputError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  let paypalConfig: ReturnType<typeof getPayPalConfig>;
+  let accessToken: string;
+  try {
+    paypalConfig = getPayPalConfig();
+    accessToken = await getPayPalAccessToken(paypalConfig);
+  } catch (error) {
+    if (error instanceof PayPalApiError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const orderId = randomUUID();
+  const orderItems: Json = quote.items.map((item) => ({
+    examId: item.examId,
+    slug: item.slug,
+    vendorSlug: item.vendorSlug,
+    code: item.code,
+    title: item.title,
+    qty: item.quantity,
+    price: Number(formatUsd(item.unitAmountMinor)),
+  }));
+  const total = Number(formatUsd(quote.totalMinor));
+
+  const { error: insertError } = await supabase.from("orders").insert({
+    id: orderId,
+    user_id: user.id,
+    customer_email: user.email,
+    currency: quote.currency,
+    subtotal: total,
+    discount: 0,
+    coupon: null,
+    total,
+    status: "pending",
+    items: orderItems,
+  });
+
+  if (insertError) {
+    console.error("Could not persist the PayPal order.", insertError.message);
+    return Response.json({ error: "The order could not be saved. Please try again." }, { status: 503 });
+  }
+
+  let paypalOrderId: string;
+  try {
+    paypalOrderId = await createPayPalOrder(paypalConfig, accessToken, {
+      id: orderId,
+      totalMinor: quote.totalMinor,
+      currency: quote.currency,
+    });
+  } catch (error) {
+    const { data: failedOrder, error: updateError } = await supabase
+      .from("orders")
+      .update({ status: "failed" })
+      .eq("id", orderId)
+      .eq("user_id", user.id)
+      .select("id")
+      .maybeSingle();
+
+    if (updateError || !failedOrder) {
+      console.error(
+        "Could not mark the failed PayPal order.",
+        updateError?.message ?? "No pending order was updated.",
+      );
+      return Response.json({ error: "The order could not be finalized. Please contact support." }, { status: 503 });
+    }
+    if (error instanceof PayPalApiError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  const { data: updatedOrder, error: updateError } = await supabase
+    .from("orders")
+    .update({ paypal_order_id: paypalOrderId })
+    .eq("id", orderId)
+    .eq("user_id", user.id)
+    .eq("status", "pending")
+    .select("id")
+    .maybeSingle();
+
+  if (updateError || !updatedOrder) {
+    console.error(
+      "Could not associate the PayPal order with its local record.",
+      updateError?.message ?? "No pending order was updated.",
+    );
+    return Response.json({ error: "The PayPal order could not be saved. Please contact support." }, { status: 503 });
+  }
+
+  return Response.json(
+    { id: paypalOrderId },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  return origin !== null && origin === new URL(request.url).origin;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

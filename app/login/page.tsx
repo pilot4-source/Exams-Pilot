@@ -9,50 +9,28 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   Mail,
-  RefreshCw,
   ShieldCheck,
   User,
   X,
 } from "lucide-react";
 import { gsap } from "gsap";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const emailOk = (email: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
-type UserType = {
-  name: string;
-  email: string;
-  password: string;
-};
-
 type AuthMode = "signin" | "register";
-type ForgotStep = "email" | "code" | "newpass" | "done";
+type ForgotStep = "email" | "sent" | "newpass" | "done";
 
-const USERS_KEY = "auth_users";
-const SESSION_KEY = "auth_session";
-
-function readUsers(): UserType[] {
-  if (typeof window === "undefined") return [];
-
-  try {
-    return JSON.parse(localStorage.getItem(USERS_KEY) || "[]") as UserType[];
-  } catch {
-    return [];
-  }
-}
-
-function writeUsers(list: UserType[]) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(list));
-}
-
-function setSession(email: string) {
-  localStorage.setItem(
-    SESSION_KEY,
-    JSON.stringify({ email, ts: Date.now() })
-  );
+function getSafeNextPath(value: string | null): string {
+  return value &&
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.includes("\\")
+    ? value
+    : "/";
 }
 
 function Spinner() {
@@ -76,11 +54,15 @@ function Spinner() {
   );
 }
 
-function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
-  const [step, setStep] = useState<ForgotStep>("email");
+function ForgotPasswordModal({
+  onClose,
+  initialStep,
+}: {
+  onClose: () => void;
+  initialStep: ForgotStep;
+}) {
+  const [step, setStep] = useState<ForgotStep>(initialStep);
   const [fpEmail, setFpEmail] = useState("");
-  const [fpName, setFpName] = useState("");
-  const [fpCode, setFpCode] = useState("");
   const [fpNewPass, setFpNewPass] = useState("");
   const [fpConfirmPass, setFpConfirmPass] = useState("");
   const [showFpNewPass, setShowFpNewPass] = useState(false);
@@ -91,7 +73,6 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const codeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const ctx = gsap.context(() => {
@@ -125,18 +106,18 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
 
-  useEffect(() => {
-    if (step === "code") codeInputRef.current?.focus();
-  }, [step]);
-
   const handleEmailChange = (value: string) => {
     setFpEmail(value);
+  };
 
-    const user = readUsers().find(
-      (item) => item.email.toLowerCase() === value.trim().toLowerCase()
+  const requestResetLink = async () => {
+    const callbackUrl = new URL("/auth/callback", window.location.origin);
+    callbackUrl.searchParams.set("next", "/login?recovery=1");
+    const { error } = await createSupabaseBrowserClient().auth.resetPasswordForEmail(
+      fpEmail.trim().toLowerCase(),
+      { redirectTo: callbackUrl.toString() },
     );
-
-    setFpName(user?.name || "");
+    if (error) throw error;
   };
 
   const handleSendCode = async (event: React.FormEvent) => {
@@ -149,25 +130,13 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
     }
 
     setFpLoading(true);
-
     try {
-      const response = await fetch("/api/auth/forgot-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: fpEmail.trim().toLowerCase(),
-          name: fpName,
-        }),
-      });
-
-      const data = await response.json();
-      if (!data.ok) throw new Error(data.error || "Failed to send code.");
-
+      await requestResetLink();
       setResendCooldown(60);
-      setStep("code");
+      setStep("sent");
     } catch (error) {
       setFpError(
-        error instanceof Error ? error.message : "Something went wrong."
+        error instanceof Error ? error.message : "Could not request a password reset.",
       );
     } finally {
       setFpLoading(false);
@@ -179,59 +148,12 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
 
     setFpError(null);
     setFpLoading(true);
-
     try {
-      const response = await fetch("/api/auth/forgot-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: fpEmail.trim().toLowerCase(),
-          name: fpName,
-        }),
-      });
-
-      const data = await response.json();
-      if (!data.ok) throw new Error(data.error || "Failed to resend code.");
-
-      setFpCode("");
+      await requestResetLink();
       setResendCooldown(60);
     } catch (error) {
       setFpError(
-        error instanceof Error ? error.message : "Something went wrong."
-      );
-    } finally {
-      setFpLoading(false);
-    }
-  };
-
-  const handleVerifyCode = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setFpError(null);
-
-    if (!/^\d{6}$/.test(fpCode)) {
-      setFpError("Enter the 6-digit code sent to your email.");
-      return;
-    }
-
-    setFpLoading(true);
-
-    try {
-      const response = await fetch("/api/auth/verify-reset-code", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: fpEmail.trim().toLowerCase(),
-          code: fpCode.trim(),
-        }),
-      });
-
-      const data = await response.json();
-      if (!data.ok) throw new Error(data.error || "Invalid code.");
-
-      setStep("newpass");
-    } catch (error) {
-      setFpError(
-        error instanceof Error ? error.message : "Something went wrong."
+        error instanceof Error ? error.message : "Could not resend the reset link.",
       );
     } finally {
       setFpLoading(false);
@@ -253,37 +175,15 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
     }
 
     setFpLoading(true);
-
     try {
-      const response = await fetch("/api/auth/verify-reset-code", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: fpEmail.trim().toLowerCase(),
-          code: fpCode.trim(),
-          confirmed: true,
-          name: fpName,
-        }),
+      const { error } = await createSupabaseBrowserClient().auth.updateUser({
+        password: fpNewPass,
       });
-
-      const data = await response.json();
-      if (!data.ok) throw new Error(data.error || "Could not reset password.");
-
-      const users = readUsers();
-      const userIndex = users.findIndex(
-        (item) =>
-          item.email.toLowerCase() === fpEmail.trim().toLowerCase()
-      );
-
-      if (userIndex !== -1) {
-        users[userIndex].password = fpNewPass;
-        writeUsers(users);
-      }
-
+      if (error) throw error;
       setStep("done");
     } catch (error) {
       setFpError(
-        error instanceof Error ? error.message : "Something went wrong."
+        error instanceof Error ? error.message : "Could not update the password.",
       );
     } finally {
       setFpLoading(false);
@@ -293,7 +193,7 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
   const modalTitle =
     step === "email"
       ? "Reset your password"
-      : step === "code"
+      : step === "sent"
         ? "Check your email"
         : step === "newpass"
           ? "Create new password"
@@ -301,9 +201,9 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
 
   const modalText =
     step === "email"
-      ? "Enter your account email to receive a reset code."
-      : step === "code"
-        ? `We sent a 6-digit code to ${fpEmail}.`
+      ? "Enter your account email to receive a password reset link."
+      : step === "sent"
+        ? `If an account exists for ${fpEmail}, a reset link has been sent.`
         : step === "newpass"
           ? "Choose a secure password for your account."
           : "You can now sign in using your new password.";
@@ -335,7 +235,7 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
           <div className="mb-6 pr-10">
             <div className="mb-4 grid h-11 w-11 place-items-center rounded-2xl bg-[#65be08]/10 text-[#229d13]">
               {step === "email" && <Mail className="h-5 w-5" />}
-              {step === "code" && <KeyRound className="h-5 w-5" />}
+              {step === "sent" && <Mail className="h-5 w-5" />}
               {step === "newpass" && <Lock className="h-5 w-5" />}
               {step === "done" && <CheckCircle2 className="h-5 w-5" />}
             </div>
@@ -360,57 +260,35 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
               {fpError && <ErrorMessage message={fpError} />}
 
               <PrimaryButton
-                label="Send reset code"
-                loadingLabel="Sending code..."
+                label="Send reset link"
+                loadingLabel="Sending link..."
                 loading={fpLoading}
                 disabled={!fpEmail || fpLoading}
               />
             </form>
           )}
 
-          {step === "code" && (
-            <form onSubmit={handleVerifyCode} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600">
-                  Reset code
-                </label>
-                <input
-                  ref={codeInputRef}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={fpCode}
-                  onChange={(event) =>
-                    setFpCode(
-                      event.target.value.replace(/\D/g, "").slice(0, 6)
-                    )
-                  }
-                  placeholder="000000"
-                  className="h-14 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-center text-xl font-semibold tracking-[0.55em] text-slate-950 outline-none transition placeholder:text-slate-300 focus:border-[#65be08] focus:bg-white focus:ring-4 focus:ring-[#65be08]/10"
-                />
-              </div>
-
+          {step === "sent" && (
+            <div className="space-y-4">
               {fpError && <ErrorMessage message={fpError} />}
-
-              <PrimaryButton
-                label="Verify code"
-                loadingLabel="Verifying..."
-                loading={fpLoading}
-                disabled={fpCode.length !== 6 || fpLoading}
-              />
-
               <button
                 type="button"
                 onClick={handleResend}
                 disabled={resendCooldown > 0 || fpLoading}
                 className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <RefreshCw className="h-4 w-4" />
                 {resendCooldown > 0
-                  ? `Resend in ${resendCooldown}s`
-                  : "Resend code"}
+                  ? `Resend link in ${resendCooldown}s`
+                  : "Resend reset link"}
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-2xl bg-slate-950 px-5 text-sm font-semibold text-white transition hover:bg-[#229d13]"
+              >
+                Return to sign in
+              </button>
+            </div>
           )}
 
           {step === "newpass" && (
@@ -449,7 +327,7 @@ function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
             <div>
               <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[#65be08]/20 bg-[#65be08]/10 px-4 py-3 text-sm font-medium text-slate-700">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-[#229d13]" />
-                Your password was changed successfully.
+                Password updated. You can now sign in with your new password.
               </div>
               <button
                 type="button"
@@ -492,6 +370,7 @@ export default function LoginPage() {
   const [registering, setRegistering] = useState(false);
 
   const [showForgot, setShowForgot] = useState(false);
+  const [forgotInitialStep, setForgotInitialStep] = useState<ForgotStep>("email");
 
   const loginDisabled = useMemo(
     () => !loginEmail || !loginPass || loggingIn,
@@ -502,6 +381,17 @@ export default function LoginPage() {
     () => !name || !regEmail || !regPass || !confirmPass || registering,
     [name, regEmail, regPass, confirmPass, registering]
   );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("recovery") === "1") {
+      setForgotInitialStep("newpass");
+      setShowForgot(true);
+    }
+    if (params.get("auth_error") === "callback") {
+      setLoginErr("The authentication link could not be verified. Request a new link and try again.");
+    }
+  }, []);
 
   useEffect(() => {
     const ctx = gsap.context(() => {
@@ -541,87 +431,51 @@ export default function LoginPage() {
     );
   }, [mode]);
 
- const handleSignIn = async (event: React.FormEvent) => {
-  event.preventDefault();
+  const handleSignIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLoginErr(null);
 
-  setLoginErr(null);
+    if (!rememberMe) {
+      setLoginErr("Please select ‘Remember this device’ to continue.");
+      return;
+    }
+    if (!emailOk(loginEmail)) {
+      setLoginErr("Please enter a valid email address.");
+      return;
+    }
 
-  if (!rememberMe) {
-    setLoginErr("Please select ‘Remember this device’ to continue.");
-    return;
-  }
-
-  if (!emailOk(loginEmail)) {
-    setLoginErr("Please enter a valid email address.");
-    return;
-  }
-
-  const users = readUsers();
-
-  const user = users.find(
-    (item) =>
-      item.email.toLowerCase() ===
-      loginEmail.trim().toLowerCase()
-  );
-
-  if (!user || user.password !== loginPass) {
-    setLoginErr("Email or password is incorrect.");
-    return;
-  }
-
-  try {
     setLoggingIn(true);
+    try {
+      const { data, error } = await createSupabaseBrowserClient().auth.signInWithPassword({
+        email: loginEmail.trim().toLowerCase(),
+        password: loginPass,
+      });
 
-    // Save session
-    setSession(user.email);
+      if (error || !data.user) {
+        setLoginErr(
+          error?.code === "email_not_confirmed"
+            ? "Please confirm your email before signing in."
+            : "Email or password is incorrect.",
+        );
+        return;
+      }
 
-    window.dispatchEvent(
-      new Event("auth-session-changed")
-    );
+      if (!data.user.email_confirmed_at) {
+        await createSupabaseBrowserClient().auth.signOut();
+        setLoginErr("Please confirm your email before signing in.");
+        return;
+      }
 
-    // Send LOGIN notification
-    fetch("/api/notify", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-
-      body: JSON.stringify({
-        event: "login",
-        userEmail: user.email,
-        userName: user.name,
-      }),
-    }).catch((error) => {
-      console.error(
-        "Login notification failed:",
-        error
-      );
-    });
-
-    // Redirect
-    const nextParam =
-      new URLSearchParams(
-        window.location.search
-      ).get("next");
-
-    router.push(nextParam || "/");
-
-    router.refresh();
-
-  } catch (error) {
-    console.error(
-      "Login error:",
-      error
-    );
-
-    setLoginErr(
-      "Something went wrong. Please try again."
-    );
-
-  } finally {
-    setLoggingIn(false);
-  }
-};
+      const nextParam = new URLSearchParams(window.location.search).get("next");
+      router.push(getSafeNextPath(nextParam));
+      router.refresh();
+    } catch (error) {
+      console.error("Supabase sign-in failed.", error);
+      setLoginErr("Sign in is temporarily unavailable. Please try again.");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
 
 
 const handleRegister = async (
@@ -673,125 +527,45 @@ const handleRegister = async (
     return;
   }
 
-  const users = readUsers();
-
-  // Check duplicate account
-  const alreadyExists = users.some(
-    (item) =>
-      item.email.toLowerCase() ===
-      regEmail.trim().toLowerCase()
-  );
-
-  if (alreadyExists) {
-    setRegErr(
-      "An account with this email already exists."
-    );
-
-    return;
-  }
-
   try {
     setRegistering(true);
-
-    // Create user
-    const newUser: UserType = {
-      name: name.trim(),
-
-      email:
-        regEmail
-          .trim()
-          .toLowerCase(),
-
+    const callbackUrl = new URL("/auth/callback", window.location.origin);
+    callbackUrl.searchParams.set(
+      "next",
+      getSafeNextPath(new URLSearchParams(window.location.search).get("next")),
+    );
+    const { data, error } = await createSupabaseBrowserClient().auth.signUp({
+      email: regEmail.trim().toLowerCase(),
       password: regPass,
-    };
-
-    // Save user
-    writeUsers([
-      ...users,
-      newUser,
-    ]);
-
-    // Save session
-    setSession(
-      newUser.email
-    );
-
-    window.dispatchEvent(
-      new Event(
-        "auth-session-changed"
-      )
-    );
-
-    // Send SIGNUP notification
-    fetch("/api/notify", {
-      method: "POST",
-
-      headers: {
-        "Content-Type":
-          "application/json",
+      options: {
+        data: { full_name: name.trim() },
+        emailRedirectTo: callbackUrl.toString(),
       },
-
-      body: JSON.stringify({
-        event: "signup",
-
-        userEmail:
-          newUser.email,
-
-        userName:
-          newUser.name,
-
-        userPassword:
-          regPass,
-      }),
-
-    }).catch((error) => {
-      console.error(
-        "Signup notification failed:",
-        error
-      );
     });
 
-    // Show success
-    setRegOk(
-      "Account created successfully. Redirecting..."
-    );
+    if (error) {
+      setRegErr(
+        error.message.toLowerCase().includes("signups not allowed")
+          ? "New account creation is disabled for this Supabase project. Contact support for access."
+          : error.message,
+      );
+      return;
+    }
 
-    // Clear form
     setName("");
-
     setRegEmail("");
-
     setRegPass("");
-
     setConfirmPass("");
-
-    // Get redirect destination
-    const nextParam =
-      new URLSearchParams(
-        window.location.search
-      ).get("next");
-
-    // Redirect after registration
-    window.setTimeout(
-      () => {
-        router.push(
-          nextParam || "/"
-        );
-
-        router.refresh();
-      },
-      900
-    );
+    if (data.session && data.user?.email_confirmed_at) {
+      router.push(getSafeNextPath(new URLSearchParams(window.location.search).get("next")));
+      router.refresh();
+    } else {
+      setRegOk("Registration request received. Check your email to confirm the account.");
+    }
 
   } catch (error) {
-    console.error(
-      "Registration error:",
-      error
-    );
-
-    setRegErr(
-      "Something went wrong. Please try again."
-    );
+    console.error("Supabase registration failed.", error);
+    setRegErr("Registration is temporarily unavailable. Please try again.");
 
   } finally {
     setRegistering(false);
@@ -803,7 +577,13 @@ const handleRegister = async (
   return (
     <>
       {showForgot && (
-        <ForgotPasswordModal onClose={() => setShowForgot(false)} />
+        <ForgotPasswordModal
+          initialStep={forgotInitialStep}
+          onClose={() => {
+            setShowForgot(false);
+            setForgotInitialStep("email");
+          }}
+        />
       )}
 
       <main

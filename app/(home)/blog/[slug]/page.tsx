@@ -11,43 +11,12 @@ import {
   BookOpen,
   Tag
 } from "lucide-react";
-import { getAllBlogs, getBlogBySlug } from "@/lib/blogs-db";
-
-export const revalidate = 60;
-
-type BlogSection = {
-  heading: string;
-  paragraphs: string[];
-};
-
-type Blog = {
-  id: string;
-  title: string;
-  slug: string;
-  excerpt: string;
-  category: string;
-  author: string;
-  date: string;
-  readTime: string;
-  image: string;
-  metaTitle: string;
-  metaDescription: string;
-  keywords: string[];
-  content: BlogSection[];
-};
-
+import { getBlogBySlug, getBlogs } from "@/lib/blogs";
 type BlogDetailPageProps = {
-  params: Promise<{
-    slug: string;
-  }>;
+  params: Promise<{ slug: string }>;
 };
 
-export async function generateStaticParams() {
-  const blogs = await getAllBlogs();
-  return blogs.map((blog) => ({
-    slug: blog.slug
-  }));
-}
+
 
 export async function generateMetadata({
   params
@@ -95,13 +64,12 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
     notFound();
   }
 
-  const blogs = await getAllBlogs();
-
-  const relatedBlogs = blogs
+  const allBlogs = await getBlogs();
+  const relatedBlogs = allBlogs
     .filter((item) => item.slug !== blog.slug && item.category === blog.category)
     .slice(0, 3);
 
-  const fallbackRelatedBlogs = blogs
+  const fallbackRelatedBlogs = allBlogs
     .filter((item) => item.slug !== blog.slug)
     .slice(0, 3);
 
@@ -161,7 +129,7 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
             alt={blog.title}
             fill
             priority
-            className="object-contain"
+            className="object-cover"
           />
         </div>
       </section>
@@ -201,28 +169,14 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
                 </div>
 
                 <div className="space-y-4">
-                  {section.paragraphs.map((paragraph, pIndex) => {
-                    // "### Sawal" wali lines ko chhoti heading ki tarah dikhao
-                    const sub = paragraph.match(/^#{3,6}\s+([\s\S]*)$/);
-                    if (sub) {
-                      return (
-                        <h3
-                          key={`${pIndex}-${paragraph}`}
-                          className="pt-3 text-xl font-bold text-slate-950"
-                        >
-                          {sub[1]}
-                        </h3>
-                      );
-                    }
-                    return (
-                      <p
-                        key={`${pIndex}-${paragraph}`}
-                        className="text-base leading-8 text-slate-700"
-                      >
-                        {paragraph}
-                      </p>
-                    );
-                  })}
+                  {section.paragraphs.map((paragraph) => (
+                    <p
+                      key={paragraph}
+                      className="text-base leading-8 text-slate-700"
+                    >
+                      {paragraph}
+                    </p>
+                  ))}
                 </div>
               </section>
             ))}

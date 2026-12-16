@@ -1,58 +1,98 @@
-"use client";
-
 import Link from "next/link";
-import { CheckCircle, Mail, ArrowRight } from "lucide-react";
-import { useEffect } from "react";
-import { useCart } from "@/app/cart/CartProvider";
+import { notFound, redirect } from "next/navigation";
+import { getVerifiedSupabaseUser } from "@/lib/supabase/auth";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { Json } from "@/lib/supabase/database.types";
+import RetryCaptureButton from "@/app/checkout/success/retry-capture-button";
 
-export default function CheckoutSuccessPage() {
-  const { clear } = useCart();
+export const dynamic = "force-dynamic";
 
-  useEffect(() => {
-    // Clear the cart on successful checkout
-    clear();
-  }, [clear]);
+export default async function CheckoutSuccessPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ orderID?: string }>;
+}) {
+  const { orderID } = await searchParams;
+  if (!orderID || !/^[A-Za-z0-9-]{5,64}$/.test(orderID)) notFound();
+
+  const user = await getVerifiedSupabaseUser();
+  if (!user) {
+    redirect(`/login?next=${encodeURIComponent(`/checkout/success?orderID=${orderID}`)}`);
+  }
+
+  const { data: order, error } = await createSupabaseAdminClient()
+    .from("orders")
+    .select("id,items,total,currency,status")
+    .eq("paypal_order_id", orderID)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error("Could not verify the checkout order.");
+  }
+  if (!order) notFound();
+
+  const items = parseOrderItems(order.items);
+  const paid = order.status === "paid";
+  const failed = order.status === "failed" || order.status === "cancelled";
+
   return (
-    <main className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-4">
-      <div className="max-w-xl w-full bg-white rounded-3xl border border-slate-200 shadow-xl shadow-slate-900/5 p-8 sm:p-10 text-center">
-        <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-green-100 text-green-600">
-          <CheckCircle className="h-10 w-10" />
+    <main className="min-h-[65vh] bg-slate-50 px-4 py-14 sm:px-6">
+      <section className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-7 text-center shadow-sm sm:p-10">
+        <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full text-2xl font-black ${paid ? "bg-green-100 text-green-700" : failed ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>
+          {paid ? "✓" : failed ? "!" : "…"}
         </div>
-
-        <h1 className="text-3xl font-extrabold text-slate-950 mb-3">
-          Payment Successful!
+        <h1 className="mt-5 text-3xl font-extrabold text-slate-950">
+          {paid ? "Payment complete" : failed ? "Payment not completed" : "Payment processing"}
         </h1>
-        
-        <p className="text-slate-600 text-lg mb-8">
-          Thank you for choosing ExamsPilot for your certification preparation.
+        <p className="mt-3 text-slate-600">
+          {paid
+            ? "PayPal confirmed your payment. Exam access has been linked to your account."
+            : failed
+              ? "This order was not completed. No exam access was provisioned."
+              : "We are still confirming this order. Access will appear here after server verification; please do not create a duplicate payment."}
         </p>
 
-        <div className="bg-slate-50 rounded-2xl border border-slate-200 p-6 mb-8 text-left">
-          <div className="flex items-start gap-4">
-            <div className="mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#65be08]/10 text-[#229d13]">
-              <Mail className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-950 text-lg">What happens next?</h3>
-              <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                Your payment has been securely processed. Our team is now preparing your files. 
-                You will receive your exam PDF materials in your email inbox <strong className="text-slate-900">within 24 hours</strong>.
-              </p>
-              <p className="mt-3 text-xs text-slate-500">
-                A receipt has also been sent to your email address. If you have any questions, our support team is available 24/7.
-              </p>
-            </div>
-          </div>
-        </div>
+        {paid && (
+          <ul className="mx-auto mt-6 max-w-md divide-y divide-slate-100 text-left">
+            {items.map((item, index) => (
+              <li key={`${item.code}-${index}`} className="flex items-center justify-between gap-4 py-3">
+                <span className="font-semibold text-slate-800">{item.title}</span>
+                <span className="shrink-0 text-sm text-slate-500">{item.code}</span>
+              </li>
+            ))}
+          </ul>
+        )}
 
+        <p className="mt-5 text-sm font-semibold text-slate-700">
+          Order total: {order.currency} {Number(order.total).toFixed(2)}
+        </p>
         <Link
-          href="/exams"
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-[#65be08] px-8 py-4 text-sm font-bold text-white transition-all duration-300 hover:bg-[#229d13] shadow-md shadow-[#65be08]/20"
+          href={paid ? "/my-exams" : failed ? "/checkout" : "/my-exams"}
+          className="mt-7 inline-flex rounded-lg bg-[#65be08] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#229d13]"
         >
-          Explore More Exams
-          <ArrowRight className="h-4 w-4" />
+          {paid ? "View my exams" : failed ? "Return to checkout" : "Check my exams"}
         </Link>
-      </div>
+        {!paid && !failed && <RetryCaptureButton orderID={orderID} />}
+      </section>
     </main>
   );
+}
+
+function parseOrderItems(value: Json): Array<{ code: string; title: string }> {
+  if (!Array.isArray(value)) {
+    throw new Error("The persisted order contains invalid exam items.");
+  }
+  return value.map((item) => {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      Array.isArray(item) ||
+      typeof item.code !== "string" ||
+      typeof item.title !== "string"
+    ) {
+      throw new Error("The persisted order contains invalid exam items.");
+    }
+    return { code: item.code, title: item.title };
+  });
 }

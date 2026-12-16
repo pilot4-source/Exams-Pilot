@@ -1,596 +1,551 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ShoppingCart,
-  Trash2,
-  ShieldCheck,
-  ArrowRight,
-  Loader2,
-} from "lucide-react";
-import {
-  PayPalScriptProvider,
   PayPalButtons,
-  FUNDING,
-  usePayPalScriptReducer,
+  PayPalCardFieldsForm,
+  PayPalCardFieldsProvider,
+  PayPalScriptProvider,
+  usePayPalCardFields,
 } from "@paypal/react-paypal-js";
+import { ArrowLeft, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCart } from "@/app/cart/CartProvider";
-import { Button } from "@/components/ui/button";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
-type CartItem = {
-  slug: string;
-  title: string;
-  code?: string;
-  price: number;
-  qty?: number;
+type Quote = {
+  currency: "USD";
+  totalMinor: number;
+  items: Array<{
+    slug: string;
+    vendorSlug: string;
+    code: string;
+    title: string;
+    quantity: number;
+    unitAmountMinor: number;
+  }>;
 };
 
-const SESSION_KEY = "auth_session";
-const COUPON_KEY = "checkout_coupon";
-const TOTALS_KEY = "checkout_totals";
-
-// PayPal tab hi dikhega jab Client ID maujood ho (band karna ho to NEXT_PUBLIC_ENABLE_PAYPAL=false)
-const PAYPAL_CLIENT_ID = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID ?? "";
-const ENABLE_PAYPAL =
-  !!PAYPAL_CLIENT_ID && process.env.NEXT_PUBLIC_ENABLE_PAYPAL !== "false";
-
-// Module level par rakha hai taake har render par PayPal script dobara load na ho
-const PAYPAL_OPTIONS = {
-  clientId: PAYPAL_CLIENT_ID,
-  currency: "USD",
-  intent: "capture",
-  components: "buttons",
-  disableFunding: "paylater",
-  enableFunding: "card",
-} as const;
-
-const fmt = (n: number) => `$${n.toFixed(2)} USD`;
-
-function getSessionEmail(): string | null {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? JSON.parse(raw)?.email ?? null : null;
-  } catch {
-    return null;
-  }
-}
-
-function isAuthed() {
-  return !!getSessionEmail();
-}
-
-/* ---------------------------------------------------------------- */
-/*  PayPal buttons (existing /api/paypal/create-order aur capture-order use hote hain) */
-/* ---------------------------------------------------------------- */
-type PayPalCheckoutProps = {
-  items: CartItem[];
-  email: string | null;
-  subtotal: number;
-  discount: number;
-  total: number;
-  coupon: string | null;
-  setError: Dispatch<SetStateAction<string | null>>;
-  onSuccess: () => void;
-};
-
-function PayPalCheckout({
-  items,
-  email,
-  subtotal,
-  discount,
-  total,
-  coupon,
-  setError,
-  onSuccess,
-}: PayPalCheckoutProps) {
-  const [{ isPending }] = usePayPalScriptReducer();
-
-  const createOrder = async () => {
-    setError(null);
-
-    const res = await fetch("/api/paypal/create-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        items,
-        siteUserEmail: email,
-        subtotal,
-        discount,
-        total,
-        coupon,
-      }),
-    });
-
-    const data = await res.json().catch(() => null);
-
-    if (!res.ok || !data?.id) {
-      setError("We could not start the payment. Please try again.");
-      throw new Error("PayPal create-order failed");
+const paypalClientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID?.trim();
+const paypalEnabled = ["true", "1", "yes", "enabled"].includes(
+  process.env.NEXT_PUBLIC_ENABLE_PAYPAL?.trim().toLowerCase() ?? "",
+);
+const paypalOptions = paypalClientId && paypalEnabled
+  ? {
+      clientId: paypalClientId,
+      currency: "USD",
+      intent: "capture" as const,
+      components: "buttons,card-fields",
     }
+  : null;
 
-    return data.id as string;
-  };
-
-  const onApprove = async (data: { orderID: string }) => {
-    try {
-      const res = await fetch("/api/paypal/capture-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderID: data.orderID,
-          siteUserEmail: email,
-          items,
-        }),
-      });
-
-      const result = await res.json().catch(() => null);
-
-      if (res.ok && result?.success) {
-        onSuccess();
-      } else {
-        setError(
-          "Your payment could not be completed. If money was deducted, contact support@examspilot.com with your PayPal receipt."
-        );
-      }
-    } catch {
-      setError(
-        "Something went wrong while confirming your payment. Please contact support@examspilot.com before trying again."
-      );
-    }
-  };
-
-  const onCancel = () => {
-    setError("Payment was cancelled. You have not been charged.");
-  };
-
-  const onError = () => {
-    setError((prev) =>
-      prev ?? "Payment could not be processed. Please try again."
-    );
-  };
-
-  return (
-    <div className="mt-5 space-y-4">
-      {isPending && (
-        <div className="flex items-center justify-center gap-2 py-6 text-sm font-semibold text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading payment options...
-        </div>
-      )}
-
-      <div>
-        <p className="mb-2 text-sm font-semibold text-slate-700">
-          Pay with PayPal
-        </p>
-        <PayPalButtons
-          fundingSource={FUNDING.PAYPAL}
-          style={{ layout: "vertical", shape: "pill", label: "paypal" }}
-          forceReRender={[total, items.length, email]}
-          createOrder={createOrder}
-          onApprove={onApprove}
-          onCancel={onCancel}
-          onError={onError}
-        />
-      </div>
-
-      <div>
-        <p className="mb-2 text-sm font-semibold text-slate-700">
-          Pay with Debit or Credit Card
-        </p>
-        <PayPalButtons
-          fundingSource={FUNDING.CARD}
-          style={{ layout: "vertical", shape: "rect", label: "pay" }}
-          forceReRender={[total, items.length, email]}
-          createOrder={createOrder}
-          onApprove={onApprove}
-          onCancel={onCancel}
-          onError={onError}
-        />
-      </div>
-    </div>
-  );
-}
 export default function CheckoutPage() {
   const router = useRouter();
-  const { items, remove } = useCart();
+  const cart = useCart();
+  const [authState, setAuthState] = useState<"loading" | "signed-in" | "signed-out">("loading");
+  const [customerEmail, setCustomerEmail] = useState<string | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [loadingQuote, setLoadingQuote] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [retryOrderID, setRetryOrderID] = useState<string | null>(null);
 
-  const [coupon, setCoupon] = useState("");
-  const [couponMsg, setCouponMsg] = useState<string | null>(null);
-  const [discount, setDiscount] = useState(0);
-
-  const [authed, setAuthed] = useState(false);
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [payError, setPayError] = useState<string | null>(null);
-
-  const uniqueItems = useMemo<CartItem[]>(() => {
-    const map = new Map<string, CartItem>();
-
-    for (const item of items as CartItem[]) {
-      map.set(item.slug, { ...item, qty: 1 });
-    }
-
-    return Array.from(map.values());
-  }, [items]);
-
-  const subtotal = useMemo(
-    () => uniqueItems.reduce((sum, item) => sum + Number(item.price ?? 0), 0),
-    [uniqueItems]
+  const requestedItems = useMemo(
+    () => cart.items.map(({ slug, vendorSlug, qty }) => ({ slug, vendorSlug, quantity: qty })),
+    [cart.items],
   );
 
-  const total = Math.max(0, subtotal - discount);
-  const isEmpty = uniqueItems.length === 0;
-
-  const applyCoupon = () => {
-    const code = coupon.trim().toUpperCase();
-
-    if (!code) {
-      setDiscount(0);
-      setCouponMsg("Please enter coupon code.");
-
-      if (typeof window !== "undefined") {
-        localStorage.removeItem(COUPON_KEY);
-      }
-
-      return;
-    }
-
-    if (code === "SAVE20") {
-      const discountAmount = subtotal * 0.2;
-
-      setDiscount(discountAmount);
-      setCouponMsg(`Coupon applied: 20% off (âˆ’${fmt(discountAmount)})`);
-
-      if (typeof window !== "undefined") {
-        localStorage.setItem(
-          COUPON_KEY,
-          JSON.stringify({ code, percent: 0.2 })
-        );
-      }
-    } else {
-      setDiscount(0);
-      setCouponMsg("Coupon code is not valid.");
-
-      if (typeof window !== "undefined") {
-        localStorage.removeItem(COUPON_KEY);
-      }
-    }
-  };
-
-  // Login check (sirf browser mein, localStorage se)
   useEffect(() => {
-    const email = getSessionEmail();
-    setAuthed(!!email);
-    setSessionEmail(email);
+    let active = true;
+    const supabase = createSupabaseBrowserClient();
+    const readUser = async () => {
+      const { data, error } = await supabase.auth.getUser();
+      if (!active) return;
+      if (error && error.name !== "AuthSessionMissingError" && error.status !== 401) {
+        console.error("Could not verify the checkout session.", error);
+        setAuthState("signed-out");
+        return;
+      }
+      const user = data.user;
+      if (user?.email && user.email_confirmed_at) {
+        setCustomerEmail(user.email);
+        setAuthState("signed-in");
+      } else {
+        setCustomerEmail(null);
+        setAuthState("signed-out");
+      }
+    };
+
+    void readUser();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user;
+      if (user?.email && user.email_confirmed_at) {
+        setCustomerEmail(user.email);
+        setAuthState("signed-in");
+      } else {
+        setCustomerEmail(null);
+        setAuthState("signed-out");
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    try {
-      const raw = localStorage.getItem(COUPON_KEY);
-
-      if (!raw) return;
-
-      const saved = JSON.parse(raw) as {
-        code: string;
-        percent: number;
-      };
-
-      if (!saved?.code || !saved?.percent) return;
-
-      setCoupon(saved.code);
-
-      const discountAmount = subtotal * saved.percent;
-
-      setDiscount(discountAmount);
-      setCouponMsg(
-        `Coupon applied: ${saved.percent * 100}% off (âˆ’${fmt(discountAmount)})`
+    if (authState !== "signed-in") {
+      setQuote(null);
+      setQuoteError(
+        authState === "signed-out"
+          ? "Sign in with a verified email to purchase exams."
+          : null,
       );
-    } catch {
-      localStorage.removeItem(COUPON_KEY);
-    }
-  }, [subtotal]);
-
-  const goToLogin = () => {
-    router.push(
-      `/login?next=${encodeURIComponent("/checkout")}&msg=login_required`
-    );
-  };
-
-  // Purana tareeqa: payment page par jao (PayPal band ho tab kaam aata hai)
-  const handleCheckout = () => {
-    if (!isAuthed()) {
-      router.push(
-        `/login?next=${encodeURIComponent(
-          "/checkout/payment"
-        )}&msg=login_required`
-      );
+      setLoadingQuote(false);
       return;
     }
 
-    if (typeof window !== "undefined") {
-      localStorage.setItem(
-        TOTALS_KEY,
-        JSON.stringify({
-          subtotal,
-          discount,
-          total,
-          coupon: coupon.trim().toUpperCase() || null,
-        })
-      );
+    if (requestedItems.length === 0) {
+      setQuote(null);
+      setQuoteError(null);
+      return;
     }
 
-    router.push("/checkout/payment");
-  };
+    let active = true;
+    setLoadingQuote(true);
+    setQuote(null);
+    setQuoteError(null);
+    fetch("/api/paypal/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: requestedItems }),
+    })
+      .then(async (response) => {
+        const result: unknown = await response.json();
+        if (!response.ok) {
+          throw new Error(getErrorMessage(result, "Could not verify the cart."));
+        }
+        if (!isQuote(result)) {
+          throw new Error("The server returned an invalid price quote.");
+        }
+        return result;
+      })
+      .then((result) => {
+        if (active) setQuote(result);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setQuoteError(
+            error instanceof Error ? error.message : "Could not verify the cart.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingQuote(false);
+      });
 
-  // Payment kamyab: coupon saaf karo, success page cart khud khaali karta hai
-  const handlePaymentSuccess = () => {
+    return () => {
+      active = false;
+    };
+  }, [authState, requestedItems]);
+
+  const readyToPay =
+    Boolean(paypalOptions) &&
+    Boolean(quote) &&
+    authState === "signed-in" &&
+    !retryOrderID &&
+    !paying &&
+    !loadingQuote;
+
+  async function createOrder(): Promise<string> {
+    setPaymentError(null);
+    setPaying(true);
     try {
-      localStorage.removeItem(COUPON_KEY);
-      localStorage.removeItem(TOTALS_KEY);
-    } catch {
-      /* ignore */
+      const result = await postJson("/api/paypal/create-order", { items: requestedItems });
+      if (!isRecord(result) || typeof result.id !== "string") {
+        throw new Error("PayPal did not return an order ID.");
+      }
+      return result.id;
+    } finally {
+      setPaying(false);
     }
-    router.push("/checkout/success");
-  };
+  }
+
+  async function captureOrder(orderID: string): Promise<void> {
+    setPaymentError(null);
+    setPaying(true);
+    try {
+      const response = await fetch("/api/paypal/capture-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderID }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok && response.status !== 202) {
+        if (isRecord(result) && result.status === "FAILED") {
+          setRetryOrderID(null);
+          router.push(`/checkout/success?orderID=${encodeURIComponent(orderID)}`);
+          return;
+        }
+        throw new Error(getErrorMessage(result, "Payment request failed."));
+      }
+      if (!isRecord(result) || typeof result.status !== "string") {
+        throw new Error("The server returned an invalid payment status.");
+      }
+      if (result.status === "PENDING") {
+        setRetryOrderID(null);
+        router.push(`/checkout/success?orderID=${encodeURIComponent(orderID)}`);
+        return;
+      }
+      if (result.status !== "COMPLETED") {
+        throw new Error("PayPal did not complete the payment.");
+      }
+      setRetryOrderID(null);
+      cart.clear();
+      router.push(`/checkout/success?orderID=${encodeURIComponent(orderID)}`);
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  function reportPaymentError(error: unknown) {
+    setPaymentError(
+      error instanceof Error
+        ? error.message
+        : "Payment could not be completed. Please try again.",
+    );
+  }
+
+  async function retryCapture() {
+    if (!retryOrderID) return;
+    try {
+      await captureOrder(retryOrderID);
+    } catch (error) {
+      reportPaymentError(error);
+    }
+  }
+
+  function handlePaymentCancel() {
+    setRetryOrderID(null);
+    setPaymentError("Payment was cancelled. No payment was captured.");
+  }
 
   return (
-    <main className="min-h-screen w-full bg-slate-50">
-      <section className="relative w-full overflow-hidden py-10 sm:py-12 lg:py-16">
-        {/* Same alignment as navbar */}
-        <div className="relative mx-auto w-full max-w-[1440px] px-4 sm:px-6 md:px-8 lg:px-10 xl:px-14">
-          {/* Header */}
-          <header className="mb-8 flex flex-col gap-5 rounded-[28px] border border-slate-200 bg-white/90 p-5 shadow-sm backdrop-blur-md sm:p-6 lg:flex-row lg:items-end lg:justify-between lg:p-7">
-            <div className="max-w-3xl">
-              <div className="mb-4 inline-flex items-center rounded-full border border-[#65be08]/20 bg-[#65be08]/10 px-4 py-2">
-                <span className="mr-2 h-2 w-2 rounded-full bg-[#65be08]" />
-                <span className="text-xs font-bold uppercase tracking-[2px] text-[#229d13] ">
-                  Checkout
-                </span>
-              </div>
+    <main className="min-h-[65vh] bg-slate-50 px-4 py-10 sm:px-6 lg:py-16">
+      <div className="mx-auto max-w-6xl">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#229d13]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Continue shopping
+        </Link>
 
-              <h1 className="text-[30px] font-extrabold leading-[38px] tracking-[-0.03em] text-slate-950  ">
-                Review Your{" "}
-                <span className="bg-gradient-to-r from-[#229d13] to-[#65be08] bg-clip-text text-transparent">
-                  Order
-                </span>
-              </h1>
-            </div>
+        <div className="mt-7 grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-950">
+              Secure checkout
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              {authState === "signed-in"
+                ? `Signed in as ${customerEmail}. Your purchases will be linked to this account.`
+                : "Sign in with a verified account to purchase exams and keep access across devices."}
+            </p>
 
-            {!isEmpty && (
-              <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#65be08]/20 bg-[#65be08]/10 px-4 py-2 text-sm font-bold text-[#229d13]">
-                <ShoppingCart className="h-4 w-4" />
-                {uniqueItems.length} item{uniqueItems.length > 1 ? "s" : ""} in cart
-              </div>
+            {authState === "signed-out" && (
+              <Link
+                href="/login?next=%2Fcheckout"
+                className="mt-5 inline-flex rounded-lg bg-[#65be08] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#229d13]"
+              >
+                Sign in to continue
+              </Link>
             )}
-          </header>
 
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(360px,0.75fr)] lg:items-start xl:gap-8">
-            {/* Left Items */}
-            <section className="space-y-4">
-              {isEmpty && (
-                <div className="rounded-[28px] border border-dashed border-slate-300 bg-white p-8 text-center shadow-sm sm:p-10">
-                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#65be08]/10 text-[#229d13]">
-                    <ShoppingCart className="h-6 w-6" />
-                  </div>
+            {cart.error && (
+              <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                {cart.error}
+              </p>
+            )}
+            {quoteError && (
+              <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                {quoteError}
+              </p>
+            )}
+            {!paypalOptions && (
+              <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                PayPal checkout is unavailable in this deployment.
+              </p>
+            )}
+            {paymentError && (
+              <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                {paymentError}
+              </p>
+            )}
+            {retryOrderID && (
+              <button
+                type="button"
+                onClick={retryCapture}
+                disabled={paying}
+                className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {paying ? "Checking payment…" : "Retry payment verification"}
+              </button>
+            )}
 
-                  <h2 className="text-xl font-extrabold text-slate-950">
-                    Your cart is empty
-                  </h2>
-
-                  <p className="mx-auto mt-2 max-w-md text-sm font-medium leading-6 text-slate-500">
-                    Add exam PDFs to your cart and come back here to complete
-                    checkout.
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={() => router.push("/exams")}
-                    className="mt-6 inline-flex rounded-full bg-[#65be08] px-6 py-3 text-sm font-bold text-white transition-all duration-300 hover:bg-[#229d13]"
-                  >
-                    Browse Exams
-                  </button>
-                </div>
-              )}
-
-              {!isEmpty &&
-                uniqueItems.map((item) => (
-                  <article
-                    key={item.slug}
-                    className="group relative overflow-hidden rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#65be08]/60 hover:shadow-xl hover:shadow-[#65be08]/10"
-                  >
-                    <div className="absolute left-0 top-0 h-1 w-full bg-gradient-to-r from-[#229d13] via-[#65be08] to-[#65be08]" />
-
-                    <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-3 flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-2 rounded-full bg-[#65be08]/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[#229d13]">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#65be08]" />
-                            Exam PDF
-                          </span>
-
-                          {item.code && (
-                            <span className="inline-flex rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-500">
-                              Code: {item.code}
-                            </span>
-                          )}
-                        </div>
-
-                        <h2 className="text-base font-extrabold leading-6 text-slate-950 sm:text-lg">
-                          {item.title}
-                        </h2>
-
-                        <p className="mt-2 text-sm font-medium leading-6 text-slate-500">
-                          Instant digital download Â· One-time purchase Â· Lifetime
-                          access.
-                        </p>
-
-                        <button
-                          type="button"
-                          aria-label="Remove"
-                          onClick={() => remove(item.slug)}
-                          className="mt-4 inline-flex cursor-pointer items-center gap-2 text-sm font-bold text-red-500 transition-colors duration-300 hover:text-red-600"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          Remove from cart
-                        </button>
+            {cart.items.length > 0 && (
+              <div className="mt-8 border-t border-slate-200 pt-7">
+                <h2 className="text-lg font-bold text-slate-900">Payment method</h2>
+                {authState === "loading" && (
+                  <p className="mt-2 text-sm text-slate-500">Verifying your account…</p>
+                )}
+                {paypalOptions && quote && (
+                  <PayPalScriptProvider options={paypalOptions}>
+                    <div className="mt-5 space-y-6">
+                      <div>
+                        <p className="mb-3 text-sm font-semibold text-slate-700">PayPal</p>
+                        <PayPalButtons
+                          style={{ layout: "vertical", shape: "rect", label: "paypal" }}
+                          disabled={!readyToPay}
+                          createOrder={createOrder}
+                          onApprove={async (data) => {
+                            if (!data.orderID) {
+                              reportPaymentError(new Error("PayPal did not provide an order ID."));
+                              return;
+                            }
+                            try {
+                              await captureOrder(data.orderID);
+                            } catch (error) {
+                              setRetryOrderID(data.orderID);
+                              reportPaymentError(error);
+                            }
+                          }}
+                          onError={reportPaymentError}
+                          onCancel={handlePaymentCancel}
+                        />
                       </div>
 
-                      <div className="flex shrink-0 flex-row items-center justify-between gap-4 border-t border-slate-100 pt-4 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
-                        <span className="text-xs font-bold uppercase tracking-[2px] text-[#229d13]">
-                          Price
-                        </span>
-
-                        <span className="text-xl font-extrabold text-slate-950">
-                          {fmt(item.price)}
-                        </span>
+                      <div className="border-t border-slate-200 pt-5">
+                        <p className="mb-3 text-sm font-semibold text-slate-700">
+                          Debit or credit card
+                        </p>
+                        <PayPalCardFieldsProvider
+                          createOrder={createOrder}
+                          onApprove={async (data) => {
+                            if (!data.orderID) {
+                              reportPaymentError(new Error("PayPal did not provide an order ID."));
+                              return;
+                            }
+                            try {
+                              await captureOrder(data.orderID);
+                            } catch (error) {
+                              setRetryOrderID(data.orderID);
+                              reportPaymentError(error);
+                            }
+                          }}
+                          onError={reportPaymentError}
+                        >
+                          <PayPalCardFieldsForm />
+                          <CardFieldsSubmitButton
+                            disabled={!readyToPay}
+                            onError={reportPaymentError}
+                          />
+                        </PayPalCardFieldsProvider>
                       </div>
                     </div>
-                  </article>
-                ))}
-            </section>
+                  </PayPalScriptProvider>
+                )}
+                {loadingQuote && (
+                  <p className="mt-4 text-sm text-slate-500">Verifying current product prices…</p>
+                )}
+              </div>
+            )}
+          </section>
 
-            {/* Right Summary */}
-            <aside className="sticky top-24 rounded-[28px] border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/5 sm:p-6">
-              <div className="mb-5">
-                <div className="mb-3 inline-flex items-center rounded-full border border-[#65be08]/20 bg-[#65be08]/10 px-4 py-2">
-                  <span className="mr-2 h-2 w-2 rounded-full bg-[#65be08]" />
-                  <span className="text-xs font-bold uppercase tracking-[2px] text-[#229d13]">
-                    Summary
+          <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+            <h2 className="text-xl font-extrabold text-slate-950">Your order</h2>
+            {cart.items.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-sm text-slate-600">Your cart is empty.</p>
+                <Link
+                  href="/"
+                  className="mt-4 inline-flex rounded-lg bg-[#65be08] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#229d13]"
+                >
+                  Browse exams
+                </Link>
+              </div>
+            ) : (
+              <>
+                <ul className="mt-5 divide-y divide-slate-100">
+                  {cart.items.map((item) => {
+                    const serverItem = quote?.items.find(
+                      (quoted) =>
+                        quoted.slug === item.slug.trim().toLowerCase() &&
+                          (!item.vendorSlug ||
+                            quoted.vendorSlug === item.vendorSlug.trim().toLowerCase()),
+                    );
+                    const itemKey = item.vendorSlug
+                      ? `${item.vendorSlug}/${item.slug}`
+                      : item.slug;
+                    return (
+                        <li key={itemKey} className="flex items-start justify-between gap-3 py-4">
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900">{serverItem?.title ?? item.title}</p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {serverItem?.code ?? item.code} · Qty {item.qty}
+                          </p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <label className="sr-only" htmlFor={`quantity-${itemKey}`}>
+                              Quantity for {item.title}
+                            </label>
+                            <select
+                              id={`quantity-${itemKey}`}
+                              value={item.qty}
+                              onChange={(event) =>
+                                cart.setQuantity(item.slug, Number(event.target.value), item.vendorSlug)
+                              }
+                              className="rounded border border-slate-300 px-2 py-1 text-xs"
+                            >
+                              {Array.from({ length: 10 }, (_, index) => index + 1).map((quantity) => (
+                                <option key={quantity} value={quantity}>
+                                  Qty {quantity}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => cart.remove(item.slug, item.vendorSlug)}
+                              aria-label={`Remove ${item.title}`}
+                              className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-sm font-bold text-slate-900">
+                          {serverItem
+                            ? `$${((serverItem.unitAmountMinor * serverItem.quantity) / 100).toFixed(2)}`
+                            : loadingQuote
+                              ? "Verifying…"
+                              : "Unavailable"}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="flex justify-between border-t border-slate-200 pt-4 text-base font-extrabold text-slate-950">
+                  <span>Total</span>
+                  <span>
+                    {quote
+                      ? `$${(quote.totalMinor / 100).toFixed(2)} USD`
+                      : loadingQuote
+                        ? "Verifying…"
+                        : "Unavailable"}
                   </span>
                 </div>
-
-                <h3 className="text-2xl font-extrabold text-slate-950">
-                  Order Summary
-                </h3>
-              </div>
-
-              {/* Coupon */}
-              <div>
-                {couponMsg && (
-                  <p
-                    className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold ${
-                      discount > 0
-                        ? "bg-green-50 text-green-700"
-                        : "bg-red-50 text-red-600"
-                    }`}
-                  >
-                    {couponMsg}
+                <div className="mt-5 space-y-2 text-xs leading-5 text-slate-500">
+                  <p className="flex items-center gap-2">
+                    <LockKeyhole className="h-4 w-4 shrink-0 text-[#229d13]" />
+                    Payment details are processed by PayPal.
+                  </p>
+                  <p className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#229d13]" />
+                    Access is granted only after server-verified payment capture.
+                  </p>
+                </div>
+                {paying && (
+                  <p role="status" className="mt-4 text-sm font-semibold text-slate-600">
+                    Processing payment…
                   </p>
                 )}
-              </div>
-
-              {/* Totals */}
-              <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200">
-                <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-                  <span className="text-sm font-medium text-slate-500">
-                    Subtotal
-                  </span>
-                  <span className="text-sm font-bold text-slate-900">
-                    {fmt(subtotal)}
-                  </span>
-                </div>
-
-                {discount > 0 && (
-                  <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-                    <span className="text-sm font-medium text-slate-500">
-                      Discount
-                    </span>
-                    <span className="text-sm font-bold text-green-700">
-                      âˆ’{fmt(discount)}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between bg-white px-4 py-4">
-                  <span className="text-sm font-extrabold text-slate-950">
-                    Total
-                  </span>
-                  <span className="text-xl font-extrabold text-slate-950">
-                    {fmt(total)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Payment area */}
-              {ENABLE_PAYPAL ? (
-                isEmpty ? (
-                  <Button
-                    disabled
-                    className="mt-5 h-12 w-full rounded-full !bg-[#65be08] text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    Add items to continue
-                  </Button>
-                ) : !authed ? (
-                  <div className="mt-5 space-y-3">
-                    <Button
-                      onClick={goToLogin}
-                      className="h-12 w-full cursor-pointer rounded-full !bg-[#65be08] text-sm font-bold text-white shadow-sm transition-all duration-300 hover:!bg-[#229d13] hover:shadow-md"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        Login to pay with PayPal
-                        <ArrowRight className="h-4 w-4" />
-                      </span>
-                    </Button>
-                    <p className="text-center text-xs font-semibold text-slate-400">
-                      Please log in so we can email your PDF files.
-                    </p>
-                  </div>
-                ) : (
-                  <PayPalScriptProvider options={PAYPAL_OPTIONS}>
-                    <PayPalCheckout
-                      items={uniqueItems}
-                      email={sessionEmail}
-                      subtotal={subtotal}
-                      discount={discount}
-                      total={total}
-                      coupon={coupon.trim().toUpperCase() || null}
-                      setError={setPayError}
-                      onSuccess={handlePaymentSuccess}
-                    />
-                  </PayPalScriptProvider>
-                )
-              ) : (
-                <Button
-                  onClick={handleCheckout}
-                  disabled={isEmpty}
-                  className="mt-5 h-12 w-full cursor-pointer rounded-full !bg-[#65be08] text-sm font-bold text-white shadow-sm transition-all duration-300 hover:!bg-[#229d13] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isEmpty ? (
-                    "Add items to continue"
-                  ) : (
-                    <span className="inline-flex items-center gap-2 cursor-pointer">
-                      Continue to payment
-                      <ArrowRight className="h-4 w-4" />
-                    </span>
-                  )}
-                </Button>
-              )}
-
-              {payError && (
-                <p
-                  role="alert"
-                  className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold leading-5 text-red-600"
-                >
-                  {payError}
-                </p>
-              )}
-
-              {ENABLE_PAYPAL && !isEmpty && (
-                <div className="mt-5 flex items-start gap-3 rounded-2xl bg-[#65be08]/10 px-4 py-3 text-xs font-semibold leading-5 text-[#229d13]">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    Secure payment powered by PayPal Â· Your PDFs are emailed
-                    within 24 hours.
-                  </span>
-                </div>
-              )}
-            </aside>
-          </div>
+              </>
+            )}
+          </aside>
         </div>
-      </section>
+      </div>
     </main>
   );
 }
 
+function CardFieldsSubmitButton({
+  disabled,
+  onError,
+}: {
+  disabled: boolean;
+  onError: (error: unknown) => void;
+}) {
+  const { cardFieldsForm } = usePayPalCardFields();
+
+  async function submitPayment() {
+    if (!cardFieldsForm || typeof cardFieldsForm.submit !== "function") {
+      onError(new Error("Debit and credit card fields are not available for this PayPal account."));
+      return;
+    }
+    try {
+      await cardFieldsForm.submit();
+    } catch (error) {
+      onError(error);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={submitPayment}
+      className="mt-5 w-full rounded-md bg-[#003087] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#001f5b] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Pay with card
+    </button>
+  );
+}
+
+async function postJson(url: string, body: unknown): Promise<unknown> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result: unknown = await response.json();
+  if (!response.ok) {
+    throw new Error(getErrorMessage(result, "Payment request failed."));
+  }
+  return result;
+}
+
+function getErrorMessage(value: unknown, fallback: string): string {
+  return isRecord(value) && typeof value.error === "string" ? value.error : fallback;
+}
+
+function isQuote(value: unknown): value is Quote {
+  return (
+    isRecord(value) &&
+    value.currency === "USD" &&
+    typeof value.totalMinor === "number" &&
+    Number.isSafeInteger(value.totalMinor) &&
+    Array.isArray(value.items) &&
+    value.items.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.slug === "string" &&
+        typeof item.vendorSlug === "string" &&
+        typeof item.code === "string" &&
+        typeof item.title === "string" &&
+        typeof item.quantity === "number" &&
+        Number.isSafeInteger(item.quantity) &&
+        typeof item.unitAmountMinor === "number" &&
+        Number.isSafeInteger(item.unitAmountMinor) &&
+        item.quantity > 0 &&
+        item.unitAmountMinor > 0,
+    )
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

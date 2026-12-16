@@ -34,6 +34,29 @@ NEXT_PUBLIC_RECAPTCHA_SITE_KEY=your_v2_checkbox_site_key
 
 3. Restart the dev server after adding or changing the env file.
 
+## PayPal Checkout
+
+Checkout reads exam names, vendor slugs, and prices from the existing Supabase `exams` and `vendors` tables. Browser-provided prices and user identifiers are never used to create orders. Supabase Auth sessions are verified server-side; only confirmed accounts can purchase. Orders are stored in the existing `public.orders` table and successful captures atomically create `public.exam_entitlements` rows.
+
+The existing Vercel configuration uses these variable names; do not copy credentials into source control or expose the service-role key:
+
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` — browser/server Auth.
+- `SUPABASE_SERVICE_ROLE_KEY` — server-only Supabase order/catalog access.
+- `NEXT_PUBLIC_PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`.
+- `PAYPAL_MODE`, `PAYPAL_ENV`, `NEXT_PUBLIC_ENABLE_PAYPAL`.
+
+Both PayPal mode variables must explicitly agree (`live`/`production` or `sandbox`/`test`), the client IDs must match, and the enable flag must be truthy. Production rejects non-live settings. There is no implicit sandbox fallback. Vercel stores environment values encrypted, so deployment values could not be verified from the CLI in this session; the application rejects mismatched configuration at runtime.
+
+### Supabase migration
+
+Review and apply `supabase/migrations/20261216070000_paypal_supabase.sql` to the existing Supabase project using the Supabase SQL Editor or the project's migration workflow. It is additive: it adds `orders.user_id`, idempotency indexes, the entitlement table and its read policy, and a service-role-only atomic completion function. Historical orders and rows are not rewritten; the existing pending orders without `user_id` cannot be captured by this flow. This migration has not been applied to production.
+
+The current Supabase Auth project has account registration disabled. Existing confirmed Supabase accounts can sign in; new-account access requires an administrator to enable signup or provision the account. Configure the Supabase Auth redirect allowlist to include `/auth/callback` on each deployed origin so email confirmation and password recovery links can complete.
+
+PayPal Hosted Checkout and Advanced Debit/Credit Card Fields are implemented. The merchant must be approved for Advanced Card Fields before card payments are available. No webhook or real payment is used by this implementation.
+
+The server-side access check is `GET /api/exam-access/{VENDOR_SLUG}/{EXAM_CODE}` and `/my-exams` reads account-owned entitlements. This repository/Supabase project currently contains no exam-content route or exam-content storage bucket (the only storage bucket is for blog images), so protected exam material delivery still requires the separate content source/route to call this access check. The checkout and entitlement flow does not invent or fabricate exam content.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

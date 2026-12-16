@@ -114,12 +114,12 @@ export default function BlogClient({ blogs }: BlogClientProps) {
       {featuredBlog ? (
         <section className="mx-auto max-w-[1440px] px-4 pb-12 sm:px-6 md:px-8 lg:px-10 xl:px-14">
           <div className="grid overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-xl lg:grid-cols-2">
-            <div className="relative aspect-[16/9] lg:aspect-auto min-h-[280px] sm:min-h-[340px] bg-slate-100">
+            <div className="relative aspect-[16/9] lg:aspect-auto min-h-[280px] sm:min-h-[340px] bg-slate-200">
               <Image
                 src={featuredBlog.image}
                 alt={featuredBlog.title}
                 fill
-                className="object-contain"
+                className="object-cover"
                 priority
               />
               <div className="absolute left-5 top-5 rounded-full bg-white px-4 py-2 text-xs font-bold text-[#65be08] shadow">

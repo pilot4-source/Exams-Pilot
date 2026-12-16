@@ -40,6 +40,13 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-
+.vercel
+.env*
+!.env.example
+backups/
+*-backup-*
+*.backup-*
 prisma/dev.db
 prisma/dev.db-journal
+prisma/dev.db-*
+checkout-recovery-report.txt

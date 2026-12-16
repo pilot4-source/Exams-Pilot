@@ -1,153 +1,248 @@
-import { NextResponse } from "next/server";
-import { paypalBase, paypalAuthHeader } from "@/lib/paypal";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-import { sendMail } from "@/lib/mail";
+import {
+  CheckoutInputError,
+  formatUsd,
+  readJsonBody,
+} from "@/lib/checkout";
+import { capturePayPalOrder, getPayPalAccessToken, getPayPalConfig, PayPalApiError } from "@/lib/paypal";
+import { getVerifiedSupabaseUser } from "@/lib/supabase/auth";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { Database, Json } from "@/lib/supabase/database.types";
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[char]!);
-}
+type OrderRow = Database["public"]["Tables"]["orders"]["Row"];
+type CaptureResult =
+  | { status: "COMPLETED"; captureId: string }
+  | { status: "PENDING" }
+  | { status: "FAILED" };
 
-const cents = (value: unknown) => {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.round(n * 100) : -1;
-};
+export async function POST(request: Request) {
+  if (!isSameOrigin(request)) {
+    return Response.json({ error: "Request origin was not accepted." }, { status: 403 });
+  }
 
-export async function POST(req: Request) {
+  const user = await getVerifiedSupabaseUser();
+  if (!user) {
+    return Response.json({ error: "Sign in with a verified email before checkout." }, { status: 401 });
+  }
+
+  let body: unknown;
   try {
-    const body = await req.json();
-    const orderID = typeof body.orderID === "string" ? body.orderID.trim() : "";
-
-    if (!orderID || orderID.length > 100) {
-      return NextResponse.json({ success: false, error: "Invalid PayPal order ID." }, { status: 400 });
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof CheckoutInputError) {
+      return Response.json({ error: error.message }, { status: error.status });
     }
+    throw error;
+  }
 
-    const { data: savedOrder, error: lookupError } = await supabaseAdmin
+  if (!isRecord(body) || typeof body.orderID !== "string" || !/^[A-Za-z0-9-]{5,64}$/.test(body.orderID)) {
+    return Response.json({ error: "A valid PayPal order ID is required." }, { status: 400 });
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const { data: order, error: orderError } = await supabase
+    .from("orders")
+    .select("id,paypal_order_id,paypal_capture_id,user_id,currency,total,status,items")
+    .eq("paypal_order_id", body.orderID)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (orderError) {
+    console.error("Could not load the PayPal order.", orderError.message);
+    return Response.json({ error: "The order could not be verified." }, { status: 503 });
+  }
+  if (!order) {
+    return Response.json({ error: "The order was not found for this account." }, { status: 404 });
+  }
+  if (order.status === "paid" && order.paypal_capture_id) {
+    return completedOrderResponse(order);
+  }
+  if (order.status !== "pending" || !order.paypal_order_id) {
+    return Response.json({ error: "This order cannot be captured." }, { status: 409 });
+  }
+
+  let captureResponse: unknown;
+  try {
+    const config = getPayPalConfig();
+    const accessToken = await getPayPalAccessToken(config);
+    captureResponse = await capturePayPalOrder(
+      config,
+      accessToken,
+      order.paypal_order_id,
+      order.id,
+    );
+  } catch (error) {
+    if (error instanceof PayPalApiError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  let capture: CaptureResult;
+  try {
+    capture = parseCompletedCapture(
+      captureResponse,
+      order.paypal_order_id,
+      order.id,
+      toMinorUnits(order.total),
+      order.currency,
+    );
+  } catch (error) {
+    if (error instanceof PayPalApiError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
+  if (capture.status === "PENDING") {
+    return Response.json(
+      { orderID: order.paypal_order_id, status: "PENDING" },
+      { status: 202, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  if (capture.status === "FAILED") {
+    const { data: failedOrder, error: updateError } = await supabase
       .from("orders")
-      .select("id, paypal_order_id, paypal_capture_id, customer_email, currency, subtotal, discount, total, items, status")
-      .eq("paypal_order_id", orderID)
-      .maybeSingle();
-
-    if (lookupError) {
-      console.error("Order lookup failed:", lookupError.message);
-      return NextResponse.json({ success: false, error: "Could not verify your order." }, { status: 500 });
-    }
-
-    if (!savedOrder) {
-      return NextResponse.json({ success: false, error: "Order not found." }, { status: 404 });
-    }
-
-    if (savedOrder.status === "paid") {
-      return NextResponse.json({ success: true, alreadyPaid: true });
-    }
-
-    if (savedOrder.status !== "pending") {
-      return NextResponse.json({ success: false, error: "This order is not awaiting payment." }, { status: 409 });
-    }
-
-    const paypalResponse = await fetch(`${paypalBase}/v2/checkout/orders/${encodeURIComponent(orderID)}/capture`, {
-      method: "POST",
-      headers: {
-        Authorization: await paypalAuthHeader(),
-        "Content-Type": "application/json",
-      },
-    });
-
-    const paypalData = await paypalResponse.json();
-
-    if (!paypalResponse.ok || paypalData?.status !== "COMPLETED") {
-      console.error("PayPal capture was not completed:", paypalData);
-      return NextResponse.json({ success: false, error: "PayPal has not confirmed this payment. Please retry or contact support." }, { status: 400 });
-    }
-
-    const capture = paypalData?.purchase_units?.[0]?.payments?.captures?.[0];
-    const captureId = capture?.id;
-    const paidAmount = cents(capture?.amount?.value);
-    const expectedAmount = cents(savedOrder.total);
-    const paidCurrency = capture?.amount?.currency_code;
-
-    if (
-      capture?.status !== "COMPLETED" ||
-      !captureId ||
-      paidAmount !== expectedAmount ||
-      paidCurrency !== savedOrder.currency
-    ) {
-      console.error("PayPal capture verification mismatch:", {
-        orderID, captureId, paidAmount, expectedAmount, paidCurrency,
-      });
-      return NextResponse.json({ success: false, error: "Payment details did not match the saved order. Please contact support." }, { status: 409 });
-    }
-
-    const { data: updated, error: updateError } = await supabaseAdmin
-      .from("orders")
-      .update({
-        status: "paid",
-        paypal_capture_id: captureId,
-        paid_at: new Date().toISOString(),
-      })
-      .eq("id", savedOrder.id)
+      .update({ status: "failed" })
+      .eq("id", order.id)
+      .eq("user_id", user.id)
       .eq("status", "pending")
       .select("id")
       .maybeSingle();
-
-    if (updateError) {
-      console.error("Order paid update failed:", updateError.message);
-      return NextResponse.json({ success: false, error: "Payment was captured but order confirmation needs support review." }, { status: 500 });
+    if (updateError || !failedOrder) {
+      console.error(
+        "Could not record the declined PayPal payment.",
+        updateError?.message ?? "No pending order was updated.",
+      );
+      return Response.json({ error: "The payment failed and its order state could not be saved." }, { status: 503 });
     }
-
-    if (!updated) {
-      const { data: latest } = await supabaseAdmin
-        .from("orders")
-        .select("status")
-        .eq("id", savedOrder.id)
-        .maybeSingle();
-
-      if (latest?.status === "paid") {
-        return NextResponse.json({ success: true, alreadyPaid: true });
-      }
-      return NextResponse.json({ success: false, error: "Payment captured; order status needs support review." }, { status: 409 });
-    }
-
-    const items = Array.isArray(savedOrder.items) ? savedOrder.items : [];
-    const itemsHtml = items.map((item: any) =>
-      `<li><b>${escapeHtml(item.code)} - ${escapeHtml(item.title)}</b>: USD ${escapeHtml(Number(item.price).toFixed(2))}</li>`
-    ).join("");
-
-    const amountText = escapeHtml(capture.amount.value);
-    const safeOrderID = escapeHtml(orderID);
-
-    try {
-      await sendMail({
-        to: savedOrder.customer_email,
-        subject: "Your ExamsPilot Payment is Confirmed",
-        html: `
-          <div style="font-family:Arial,sans-serif;color:#333;line-height:1.6;max-width:600px;margin:auto">
-            <h2 style="color:#65be08">Payment Confirmation</h2>
-            <p>Thank you for your purchase from ExamsPilot.</p>
-            <p><b>Order ID:</b> ${safeOrderID}</p>
-            <ul>${itemsHtml}</ul>
-            <p><b>Total Paid:</b> USD ${amountText}</p>
-            <p>Your exam PDF materials will be sent within 24 hours.</p>
-            <p>Support: support@examspilot.com</p>
-          </div>
-        `,
-      });
-
-      if (process.env.ADMIN_EMAIL) {
-        await sendMail({
-          to: process.env.ADMIN_EMAIL,
-          subject: `New ExamsPilot Payment - Order ${orderID}`,
-          html: `<p>Payment confirmed.</p><p>Order: ${safeOrderID}</p><p>Customer: ${escapeHtml(savedOrder.customer_email)}</p><p>Total: USD ${amountText}</p><ul>${itemsHtml}</ul>`,
-        });
-      }
-    } catch (mailError) {
-      console.error("Payment confirmation email failed:", mailError);
-    }
-
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Capture order error:", error);
-    return NextResponse.json({ success: false, error: "Unable to confirm payment. Please contact support if your account was charged." }, { status: 500 });
+    return Response.json({ error: "PayPal did not complete the payment.", status: "FAILED" }, { status: 409 });
   }
+
+  const { error: completionError } = await supabase.rpc("complete_paypal_order", {
+    p_order_id: order.id,
+    p_user_id: user.id,
+    p_capture_id: capture.captureId,
+  });
+
+  if (completionError) {
+    console.error("Could not atomically finalize the PayPal payment.", completionError.message);
+    return Response.json(
+      {
+        orderID: order.paypal_order_id,
+        status: "PENDING",
+        message: "PayPal captured the payment; access is still being finalized.",
+      },
+      { status: 202, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  return completedOrderResponse(order);
+}
+
+function parseCompletedCapture(
+  value: unknown,
+  paypalOrderId: string,
+  localOrderId: string,
+  expectedTotalMinor: number,
+  expectedCurrency: string,
+): CaptureResult {
+  if (
+    !isRecord(value) ||
+    value.id !== paypalOrderId ||
+    value.intent !== "CAPTURE" ||
+    !Array.isArray(value.purchase_units) ||
+    value.purchase_units.length !== 1
+  ) {
+    throw new PayPalApiError("PayPal's payment response could not be verified.", 502);
+  }
+
+  const purchaseUnit = value.purchase_units[0];
+  if (
+    !isRecord(purchaseUnit) ||
+    purchaseUnit.reference_id !== localOrderId ||
+    !isRecord(purchaseUnit.payments) ||
+    !Array.isArray(purchaseUnit.payments.captures) || purchaseUnit.payments.captures.length !== 1
+  ) {
+    throw new PayPalApiError("PayPal's payment response could not be verified.", 502);
+  }
+
+  const capture = purchaseUnit.payments.captures[0];
+  if (
+    !isRecord(capture) ||
+    !isRecord(capture.amount) ||
+    capture.amount.currency_code !== expectedCurrency ||
+    capture.amount.value !== formatUsd(expectedTotalMinor)
+  ) {
+    throw new PayPalApiError("The captured payment did not match the order.", 502);
+  }
+
+  if (value.status === "PENDING" || capture.status === "PENDING") {
+    return { status: "PENDING" };
+  }
+  if (
+    ["DECLINED", "DENIED", "VOIDED", "FAILED"].includes(String(value.status)) ||
+    ["DECLINED", "DENIED", "VOIDED", "FAILED"].includes(String(capture.status))
+  ) {
+    return { status: "FAILED" };
+  }
+  if (
+    value.status !== "COMPLETED" ||
+    capture.status !== "COMPLETED" ||
+    typeof capture.id !== "string" ||
+    !capture.id
+  ) {
+    throw new PayPalApiError("PayPal has not confirmed a completed payment.", 409);
+  }
+
+  return { status: "COMPLETED", captureId: capture.id };
+}
+
+function completedOrderResponse(order: Pick<OrderRow, "paypal_order_id" | "items">) {
+  if (!order.paypal_order_id) {
+    throw new Error("The persisted order is missing its PayPal order ID.");
+  }
+  const items = parseOrderItems(order.items);
+  return Response.json(
+    {
+      orderID: order.paypal_order_id,
+      status: "COMPLETED",
+      items,
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+function parseOrderItems(value: Json): Array<{ code: string; title: string }> {
+  if (!Array.isArray(value)) {
+    throw new Error("The persisted order contains invalid exam items.");
+  }
+  return value.map((item) => {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      Array.isArray(item) ||
+      typeof item.code !== "string" ||
+      typeof item.title !== "string"
+    ) {
+      throw new Error("The persisted order contains invalid exam items.");
+    }
+    return { code: item.code, title: item.title };
+  });
+}
+
+function toMinorUnits(value: number): number {
+  const minorUnits = Math.round(value * 100);
+  if (!Number.isFinite(value) || !Number.isSafeInteger(minorUnits) || Math.abs(value * 100 - minorUnits) > 0.000001) {
+    throw new Error("The persisted order total is invalid.");
+  }
+  return minorUnits;
+}
+
+function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  return origin !== null && origin === new URL(request.url).origin;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
