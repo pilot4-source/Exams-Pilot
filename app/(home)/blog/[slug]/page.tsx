@@ -129,7 +129,7 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
             alt={blog.title}
             fill
             priority
-            className="object-cover"
+            className="object-contain"
           />
         </div>
       </section>

@@ -29,7 +29,7 @@ export default function AddToCartButton({
         add({ slug, vendorSlug, title, code, price, qty: 1 });
         router.push("/checkout");
       }}
-      className="w-full cursor-pointer"
+      className="w-full cursor-pointer !rounded-full !bg-[#65be08] text-white font-bold hover:!bg-[#229d13]"
     >
       <ShoppingCart className="mr-2 h-4 w-4" />
       Add to cart

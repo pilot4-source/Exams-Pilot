@@ -185,7 +185,7 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
                   Certification Exam
                 </div>
 
-                <h1 className="text-[27px] font-extrabold leading-[38px] tracking-[-0.03em] text-slate-950  sm:leading-[50px]  lg:leading-[54px]  xl:leading-[58px]">
+                <h1 className="text-[30px] font-extrabold leading-[38px] tracking-[-0.03em] text-slate-950  sm:leading-[50px]  lg:leading-[54px]  xl:leading-[58px]">
                   {exam.examtitle} {new Date().getFullYear()}
                 </h1>
 

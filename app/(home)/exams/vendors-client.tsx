@@ -140,86 +140,98 @@ export default function VendorsClient({
             ref={cardsRef}
             className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:mt-12 xl:grid-cols-4 xl:gap-5"
           >
-            {vendors.map((vendor, index) => (
-              <Link
-                key={`${vendor.slug}-${index}`}
-                href={`/exams/${vendor.slug}`}
-                prefetch
-                className="vendor-card group block h-full"
-                aria-label={`View all ${vendor.name} exams`}
-              >
-                <article className="relative flex h-full min-h-[190px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#65be08]/60 hover:shadow-xl hover:shadow-[#65be08]/10 sm:min-h-[210px] sm:p-5">
-                  {/* Top Accent */}
-                  <div className="absolute left-0 top-0 h-1 w-full bg-gradient-to-r from-[#229d13] via-[#65be08] to-[#65be08]" />
-
-                  {/* Decorative Circle */}
-                  <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-[#65be08]/10 transition-all duration-300 group-hover:scale-125 group-hover:bg-[#65be08]/15" />
-
-                  {/* Icon and Badge */}
-                  <div className="relative z-10 flex items-start justify-between gap-2">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#229d13] to-[#65be08] text-white shadow-md shadow-[#65be08]/20 transition-transform duration-300 group-hover:scale-105 sm:h-12 sm:w-12">
-                      <svg
-                        className="h-5 w-5 sm:h-6 sm:w-6"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5A4.5 4.5 0 0 0 3 9.5v9A4.5 4.5 0 0 1 7.5 14c1.746 0 3.332.477 4.5 1.253m0-9C13.168 5.477 14.754 5 16.5 5A4.5 4.5 0 0 1 21 9.5v9a4.5 4.5 0 0 0-4.5-4.5c-1.746 0-3.332.477-4.5 1.253"
-                        />
-                      </svg>
-                    </div>
-
-                    <span className="hidden rounded-full border border-[#65be08]/20 bg-[#65be08]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[#229d13] sm:inline-flex">
-                      Exam Library
-                    </span>
-                  </div>
-
-                  {/* Vendor Content */}
-                  <div className="relative z-10 mt-4 sm:mt-5">
-                    <h2 className="line-clamp-2 break-words text-sm font-extrabold leading-5 tracking-[-0.02em] text-slate-950 transition-colors duration-300 group-hover:text-[#229d13] sm:text-xl sm:leading-7">
-                      {vendor.name}
-                    </h2>
-
-                    <p className="mt-2 line-clamp-2 text-[11px] font-medium leading-[18px] text-slate-500 transition-colors group-hover:text-slate-700 sm:text-sm sm:leading-6">
-                      Practice questions and reliable certification preparation
-                      material.
-                    </p>
-                  </div>
-
-                  {/* Bottom CTA */}
-                  <div className="relative z-10 mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3 sm:pt-4">
-                    <span className="line-clamp-1 text-[11px] font-bold text-slate-700 transition-colors group-hover:text-[#229d13] sm:text-sm">
-                      View all exams
-                    </span>
-
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-all duration-300 group-hover:translate-x-1 group-hover:bg-[#229d13] group-hover:text-white sm:h-8 sm:w-8">
-                      <svg
-                        className="h-3.5 w-3.5 sm:h-4 sm:w-4"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth="2.5"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M5 12h14m-6-6 6 6-6 6"
-                        />
-                      </svg>
-                    </span>
-                  </div>
-                </article>
-              </Link>
-            ))}
+            <VendorCards vendors={vendors} />
           </div>
         </div>
       </section>
     </main>
+  );
+}
+
+export function VendorCards({
+  vendors,
+}: {
+  vendors: { slug: string; name: string }[];
+}) {
+  return (
+    <>
+      {vendors.map((vendor, index) => (
+        <Link
+          key={`${vendor.slug}-${index}`}
+          href={`/exams/${vendor.slug}`}
+          prefetch
+          className="vendor-card group block h-full"
+          aria-label={`View all ${vendor.name} exams`}
+        >
+          <article className="relative flex h-full min-h-[190px] flex-col overflow-hidden rounded-[24px] border border-slate-200 bg-white p-3 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#65be08]/60 hover:shadow-xl hover:shadow-[#65be08]/10 sm:min-h-[210px] sm:p-5">
+            {/* Top Accent */}
+            <div className="absolute left-0 top-0 h-1 w-full bg-gradient-to-r from-[#229d13] via-[#65be08] to-[#65be08]" />
+
+            {/* Decorative Circle */}
+            <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-[#65be08]/10 transition-all duration-300 group-hover:scale-125 group-hover:bg-[#65be08]/15" />
+
+            {/* Icon and Badge */}
+            <div className="relative z-10 flex items-start justify-between gap-2">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#229d13] to-[#65be08] text-white shadow-md shadow-[#65be08]/20 transition-transform duration-300 group-hover:scale-105 sm:h-12 sm:w-12">
+                <svg
+                  className="h-5 w-5 sm:h-6 sm:w-6"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5A4.5 4.5 0 0 0 3 9.5v9A4.5 4.5 0 0 1 7.5 14c1.746 0 3.332.477 4.5 1.253m0-9C13.168 5.477 14.754 5 16.5 5A4.5 4.5 0 0 1 21 9.5v9a4.5 4.5 0 0 0-4.5-4.5c-1.746 0-3.332.477-4.5 1.253"
+                  />
+                </svg>
+              </div>
+
+              <span className="hidden rounded-full border border-[#65be08]/20 bg-[#65be08]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[#229d13] sm:inline-flex">
+                Exam Library
+              </span>
+            </div>
+
+            {/* Vendor Content */}
+            <div className="relative z-10 mt-4 sm:mt-5">
+              <h2 className="line-clamp-2 break-words text-sm font-extrabold leading-5 tracking-[-0.02em] text-slate-950 transition-colors duration-300 group-hover:text-[#229d13] sm:text-xl sm:leading-7">
+                {vendor.name}
+              </h2>
+
+              <p className="mt-2 line-clamp-2 text-[11px] font-medium leading-[18px] text-slate-500 transition-colors group-hover:text-slate-700 sm:text-sm sm:leading-6">
+                Practice questions and reliable certification preparation
+                material.
+              </p>
+            </div>
+
+            {/* Bottom CTA */}
+            <div className="relative z-10 mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3 sm:pt-4">
+              <span className="line-clamp-1 text-[11px] font-bold text-slate-700 transition-colors group-hover:text-[#229d13] sm:text-sm">
+                View all exams
+              </span>
+
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-all duration-300 group-hover:translate-x-1 group-hover:bg-[#229d13] group-hover:text-white sm:h-8 sm:w-8">
+                <svg
+                  className="h-3.5 w-3.5 sm:h-4 sm:w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M5 12h14m-6-6 6 6-6 6"
+                  />
+                </svg>
+              </span>
+            </div>
+          </article>
+        </Link>
+      ))}
+    </>
   );
 }

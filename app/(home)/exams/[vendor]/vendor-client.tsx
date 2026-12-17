@@ -102,7 +102,7 @@ export default function VendorExamClient({
                   </Link>
                 </li>
 
-                {/* Exams */}
+                {/* All Vendors */}
                 <li className="flex shrink-0 items-center">
                   <svg
                     className="mx-1 h-2.5 w-2.5 text-slate-400 sm:mx-2 sm:h-3 sm:w-3"
@@ -121,7 +121,7 @@ export default function VendorExamClient({
                     href="/exams"
                     className="whitespace-nowrap text-[10px] font-medium text-slate-500 transition-colors hover:text-[#229d13] sm:text-sm"
                   >
-                    Exams
+                    All Vendors
                   </Link>
                 </li>
 
@@ -208,7 +208,7 @@ export default function VendorExamClient({
                   href={`/exams/${vendor}/${ex.slug}`}
                   className="exam-card group block"
                 >
-                  <article className="relative flex h-full min-h-[215px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#65be08]/60 hover:shadow-xl hover:shadow-[#65be08]/10">
+                  <article className="relative flex h-full min-h-[215px] flex-col overflow-hidden rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#65be08]/60 hover:shadow-xl hover:shadow-[#65be08]/10">
                     {/* Top Accent */}
                     <div className="absolute left-0 top-0 h-1 w-full bg-gradient-to-r from-[#229d13] via-[#65be08] to-[#65be08]" />
 

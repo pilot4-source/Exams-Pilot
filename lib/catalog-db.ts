@@ -37,50 +37,70 @@ export function toExam(r: DbExam, vendorSlug?: string, vendorName?: string): Exa
 }
 
 export async function getVendorsDb(): Promise<Vendor[]> {
-  const { data } = await supabasePublic
+  const { data, error } = await supabasePublic
     .from("vendors")
     .select("slug,name")
     .order("name", { ascending: true })
     .limit(1000);
+  if (error) {
+    console.error("[catalog-db] getVendorsDb failed:", error.message);
+    return [];
+  }
   return (data ?? []) as unknown as Vendor[];
 }
 
 export async function getVendorBySlugDb(slug: string): Promise<Vendor | null> {
-  const { data } = await supabasePublic
+  const { data, error } = await supabasePublic
     .from("vendors")
     .select("slug,name")
     .eq("slug", slug)
     .maybeSingle();
+  if (error) {
+    console.error("[catalog-db] getVendorBySlugDb failed:", error.message);
+    return null;
+  }
   return (data as unknown as Vendor) ?? null;
 }
 
 export async function getExamsByVendorDb(vendorSlug: string): Promise<Exam[]> {
-  const { data } = await supabasePublic
+  const { data, error } = await supabasePublic
     .from("exams")
     .select("*, vendors!inner(slug,name)")
     .eq("vendors.slug", vendorSlug)
     .order("exam_code", { ascending: true })
     .limit(1000);
+  if (error) {
+    console.error("[catalog-db] getExamsByVendorDb failed:", error.message);
+    return [];
+  }
   return ((data ?? []) as unknown as DbExam[]).map((r) => toExam(r));
 }
 
 // vendorHint dene se sahi vendor wala exam milta hai (slug kai vendors mein ek jaisa ho sakta hai)
 export async function getExamBySlugDb(slug: string, vendorHint?: string): Promise<Exam | null> {
   if (vendorHint) {
-    const { data } = await supabasePublic
+    const { data, error } = await supabasePublic
       .from("exams")
       .select("*, vendors!inner(slug,name)")
       .eq("slug", slug)
       .eq("vendors.slug", vendorHint)
       .limit(1);
+    if (error) {
+      console.error("[catalog-db] getExamBySlugDb failed:", error.message);
+      return null;
+    }
     const row = (data ?? [])[0] as unknown as DbExam | undefined;
     if (row) return toExam(row);
   }
-  const { data } = await supabasePublic
+  const { data, error } = await supabasePublic
     .from("exams")
     .select("*, vendors(slug,name)")
     .eq("slug", slug)
     .limit(1);
+  if (error) {
+    console.error("[catalog-db] getExamBySlugDb failed:", error.message);
+    return null;
+  }
   const row = (data ?? [])[0] as unknown as DbExam | undefined;
   return row ? toExam(row) : null;
 }
@@ -105,14 +125,26 @@ export async function searchCandidatesDb(q: string): Promise<Exam[]> {
     supabasePublic.from("vendors").select("id").or(`name.ilike.%${clean}%,slug.ilike.%${clean}%`).limit(10),
   ]);
 
+  if (byExam.error) {
+    console.error("[catalog-db] searchCandidatesDb failed:", byExam.error.message);
+  }
+  if (vend.error) {
+    console.error("[catalog-db] searchCandidatesDb failed:", vend.error.message);
+  }
+  if (byExam.error || vend.error) return [];
+
   let rows = (byExam.data ?? []) as unknown as DbExam[];
   const ids = ((vend.data ?? []) as { id: string }[]).map((v) => v.id);
   if (ids.length) {
-    const { data } = await supabasePublic
+    const { data, error } = await supabasePublic
       .from("exams")
       .select("*, vendors(slug,name)")
       .in("vendor_id", ids)
       .limit(60);
+    if (error) {
+      console.error("[catalog-db] searchCandidatesDb failed:", error.message);
+      return [];
+    }
     rows = rows.concat((data ?? []) as unknown as DbExam[]);
   }
   const seen = new Set<string>();
