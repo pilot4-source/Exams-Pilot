@@ -73,6 +73,13 @@ export async function getPayPalAccessToken(config: PayPalConfig): Promise<string
 
   const body = await readPayPalJson(response);
   if (!response.ok || !isRecord(body) || typeof body.access_token !== "string") {
+    console.error("PayPal auth failed:", {
+      apiBaseUrl: config.apiBaseUrl,
+      clientIdPrefix: config.clientId.slice(0, 8),
+      secretLength: config.clientSecret.length,
+      status: response.status,
+      body,
+    });
     throw new PayPalApiError("PayPal authentication failed.", 502);
   }
   return body.access_token;
