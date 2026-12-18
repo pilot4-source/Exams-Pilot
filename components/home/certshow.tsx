@@ -13,15 +13,15 @@ export const Window = () => {
     <section className="relative w-full overflow-hidden bg-[#121b29]">
       {/* Background Images */}
       <div className="absolute inset-0 sm:hidden">
-        <Image src="/sm.png" alt="Background Mobile" fill priority className="object-cover object-center" />
+        <Image src="/sm.png" alt="Background Mobile" fill sizes="100vw" className="object-cover object-center" />
       </div>
 
       <div className="absolute inset-0 hidden md:block lg:hidden">
-        <Image src="/md.png" alt="Background Tablet" fill priority className="object-cover object-center" />
+        <Image src="/md.png" alt="Background Tablet" fill sizes="100vw" className="object-cover object-center" />
       </div>
 
       <div className="absolute inset-0 hidden lg:block">
-        <Image src="/lg.png" alt="Background Desktop" fill priority className="object-cover object-center" />
+        <Image src="/lg.png" alt="Background Desktop" fill sizes="100vw" className="object-cover object-center" />
       </div>
 
       {/* Overlay */}
