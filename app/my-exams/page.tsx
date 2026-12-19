@@ -62,7 +62,7 @@ export default async function MyExamsPage() {
       <section className="mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-9">
         <h1 className="text-3xl font-extrabold text-slate-950">My exams</h1>
         <p className="mt-2 text-sm text-slate-600">
-          Purchased exam access is linked to your verified account.
+          Purchased exam access is linked to your account.
         </p>
 
         {!entitlements?.length ? (

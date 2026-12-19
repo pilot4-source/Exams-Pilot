@@ -6,7 +6,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   Eye,
   EyeOff,
   Lock,
@@ -358,6 +357,7 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(false);
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [existingAccountError, setExistingAccountError] = useState(false);
 
   const [name, setName] = useState("");
   const [regEmail, setRegEmail] = useState("");
@@ -366,7 +366,6 @@ export default function LoginPage() {
   const [showRegPass, setShowRegPass] = useState(false);
   const [showConfirmPass, setShowConfirmPass] = useState(false);
   const [regErr, setRegErr] = useState<string | null>(null);
-  const [regOk, setRegOk] = useState<string | null>(null);
   const [registering, setRegistering] = useState(false);
 
   const [showForgot, setShowForgot] = useState(false);
@@ -420,7 +419,6 @@ export default function LoginPage() {
   useEffect(() => {
     setLoginErr(null);
     setRegErr(null);
-    setRegOk(null);
 
     if (!formAreaRef.current) return;
 
@@ -434,6 +432,7 @@ export default function LoginPage() {
   const handleSignIn = async (event: React.FormEvent) => {
     event.preventDefault();
     setLoginErr(null);
+    setExistingAccountError(false);
 
     if (!rememberMe) {
       setLoginErr("Please select ‘Remember this device’ to continue.");
@@ -452,17 +451,7 @@ export default function LoginPage() {
       });
 
       if (error || !data.user) {
-        setLoginErr(
-          error?.code === "email_not_confirmed"
-            ? "Please confirm your email before signing in."
-            : "Email or password is incorrect.",
-        );
-        return;
-      }
-
-      if (!data.user.email_confirmed_at) {
-        await createSupabaseBrowserClient().auth.signOut();
-        setLoginErr("Please confirm your email before signing in.");
+        setLoginErr("Email or password is incorrect.");
         return;
       }
 
@@ -484,7 +473,7 @@ const handleRegister = async (
   event.preventDefault();
 
   setRegErr(null);
-  setRegOk(null);
+  setExistingAccountError(false);
 
   // Check required fields
   if (
@@ -529,19 +518,25 @@ const handleRegister = async (
 
   try {
     setRegistering(true);
-    const callbackUrl = new URL("/auth/callback", window.location.origin);
-    callbackUrl.searchParams.set(
-      "next",
-      getSafeNextPath(new URLSearchParams(window.location.search).get("next")),
-    );
     const { data, error } = await createSupabaseBrowserClient().auth.signUp({
       email: regEmail.trim().toLowerCase(),
       password: regPass,
       options: {
         data: { full_name: name.trim() },
-        emailRedirectTo: callbackUrl.toString(),
       },
     });
+
+    const alreadyRegistered =
+      error?.code === "user_already_exists" ||
+      error?.message.toLowerCase().includes("already registered") ||
+      data.user?.identities?.length === 0;
+
+    if (alreadyRegistered) {
+      setLoginEmail(regEmail.trim().toLowerCase());
+      setExistingAccountError(true);
+      setMode("signin");
+      return;
+    }
 
     if (error) {
       setRegErr(
@@ -552,16 +547,18 @@ const handleRegister = async (
       return;
     }
 
+    if (!data.session) {
+      console.error('"Confirm email" must be OFF in Supabase for signup to return a session.');
+      setRegErr("Sign up is not completed. Please contact support.");
+      return;
+    }
+
     setName("");
     setRegEmail("");
     setRegPass("");
     setConfirmPass("");
-    if (data.session && data.user?.email_confirmed_at) {
-      router.push(getSafeNextPath(new URLSearchParams(window.location.search).get("next")));
-      router.refresh();
-    } else {
-      setRegOk("Registration request received. Check your email to confirm the account.");
-    }
+    router.push(getSafeNextPath(new URLSearchParams(window.location.search).get("next")));
+    router.refresh();
 
   } catch (error) {
     console.error("Supabase registration failed.", error);
@@ -660,7 +657,10 @@ const handleRegister = async (
               <div className="mb-7 grid grid-cols-2 rounded-2xl bg-slate-100 p-1.5">
                 <button
                   type="button"
-                  onClick={() => setMode("signin")}
+                  onClick={() => {
+                    setExistingAccountError(false);
+                    setMode("signin");
+                  }}
                   className={`h-11 cursor-pointer rounded-xl text-sm font-semibold transition-all ${
                     mode === "signin"
                       ? "bg-white text-slate-950 shadow-sm"
@@ -672,7 +672,10 @@ const handleRegister = async (
 
                 <button
                   type="button"
-                  onClick={() => setMode("register")}
+                  onClick={() => {
+                    setExistingAccountError(false);
+                    setMode("register");
+                  }}
                   className={`h-11 cursor-pointer rounded-xl text-sm font-semibold transition-all ${
                     mode === "register"
                       ? "bg-white text-slate-950 shadow-sm"
@@ -690,7 +693,10 @@ const handleRegister = async (
                       label="Email address"
                       type="email"
                       value={loginEmail}
-                      onChange={setLoginEmail}
+                      onChange={(value) => {
+                        setLoginEmail(value);
+                        setExistingAccountError(false);
+                      }}
                       placeholder="you@example.com"
                       icon={Mail}
                       autoComplete="email"
@@ -726,7 +732,11 @@ const handleRegister = async (
                       </button>
                     </div>
 
-                    {loginErr && <ErrorMessage message={loginErr} />}
+                    {existingAccountError ? (
+                      <ErrorMessage message="This email is already registered. Please sign in." />
+                    ) : (
+                      loginErr && <ErrorMessage message={loginErr} />
+                    )}
 
                     <PrimaryButton
                       label="Sign in"
@@ -780,7 +790,6 @@ const handleRegister = async (
                     </div>
 
                     {regErr && <ErrorMessage message={regErr} />}
-                    {regOk && <SuccessMessage message={regOk} />}
 
                     <PrimaryButton
                       label="Create account"
@@ -938,15 +947,6 @@ function PrimaryButton({
 function ErrorMessage({ message }: { message: string }) {
   return (
     <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium leading-5 text-red-600">
-      {message}
-    </p>
-  );
-}
-
-function SuccessMessage({ message }: { message: string }) {
-  return (
-    <p className="flex items-center gap-2 rounded-2xl border border-[#65be08]/20 bg-[#65be08]/10 px-4 py-3 text-xs font-medium leading-5 text-[#237f17]">
-      <CheckCircle2 className="h-4 w-4 shrink-0" />
       {message}
     </p>
   );

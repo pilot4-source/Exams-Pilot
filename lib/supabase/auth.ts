@@ -24,7 +24,7 @@ export async function getVerifiedSupabaseUser(): Promise<User | null> {
     throw new SupabaseAuthError("Unable to verify the Supabase session.", 503);
   }
 
-  if (!data.user?.email || !data.user.email_confirmed_at) {
+  if (!data.user?.email) {
     return null;
   }
   return data.user;

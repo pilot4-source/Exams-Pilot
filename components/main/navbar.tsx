@@ -256,18 +256,14 @@ export default function Navbar() {
         setSessionEmail(null);
         return;
       }
-      setSessionEmail(
-        data.user?.email_confirmed_at ? data.user.email ?? null : null,
-      );
+      setSessionEmail(data.user?.email ?? null);
     };
 
     void readUser();
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSessionEmail(
-        session?.user.email_confirmed_at ? session.user.email ?? null : null,
-      );
+      setSessionEmail(session?.user.email ?? null);
     });
 
     return () => {
