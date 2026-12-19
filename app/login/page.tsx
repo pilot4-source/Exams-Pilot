@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   User,
   X,
+  CheckCircle2,
 } from "lucide-react";
 import { gsap } from "gsap";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -435,7 +436,7 @@ export default function LoginPage() {
     setExistingAccountError(false);
 
     if (!rememberMe) {
-      setLoginErr("Please select ‘Remember this device’ to continue.");
+      setLoginErr("Please select â€˜Remember this deviceâ€™ to continue.");
       return;
     }
     if (!emailOk(loginEmail)) {
