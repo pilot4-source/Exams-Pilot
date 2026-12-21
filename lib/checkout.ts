@@ -88,13 +88,16 @@ export async function readJsonBody(request: Request): Promise<unknown> {
 
 export async function createCheckoutQuote(items: RequestedItem[]): Promise<CheckoutQuote> {
   const supabase = createSupabaseAdminClient();
+
+  // Case-insensitive slug match: cart slugs are lowercased, database slugs may not be.
+  const slugFilter = [...new Set(items.map((item) => item.slug))]
+    .map((slug) => `slug.ilike."${slug}"`)
+    .join(",");
+
   const { data: exams, error: examsError } = await supabase
     .from("exams")
     .select("id,slug,vendor_id,exam_title,exam_name,exam_code,price")
-    .in(
-      "slug",
-      [...new Set(items.map((item) => item.slug))],
-    );
+    .or(slugFilter);
 
   if (examsError) {
     throw new Error("Unable to load the authoritative exam catalog.");
