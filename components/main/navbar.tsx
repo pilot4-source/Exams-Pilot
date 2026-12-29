@@ -453,6 +453,14 @@ export default function Navbar() {
                     </div>
 
                     <Link
+                      href="/profile"
+                      onClick={() => setMenuOpen(false)}
+                      className="cursor-pointer flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-green-50 hover:text-[#229d13]"
+                      role="menuitem"
+                    >
+                      My Profile
+                    </Link>
+                    <Link
                       href="/my-exams"
                       onClick={() => setMenuOpen(false)}
                       className="cursor-pointer flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-green-50 hover:text-[#229d13]"
@@ -559,6 +567,13 @@ export default function Navbar() {
                     </p>
                   </div>
 
+                  <Link
+                    href="/profile"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-green-100 bg-green-50 px-5 py-3 text-sm font-bold text-green-700 transition-all duration-300 hover:bg-green-100 hover:text-[#229d13]"
+                  >
+                    My Profile
+                  </Link>
                   <Link
                     href="/my-exams"
                     onClick={() => setDrawerOpen(false)}

@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 // app/api/notify/route.ts
 export const runtime = "nodejs"; // nodemailer needs Node runtime
 
@@ -12,19 +13,27 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { event, userEmail, userName } = body as {
-      event: string;
-      userEmail: string;
-      userName?: string;
-    };
+    // Sirf asli, abhi signup karne wale user ko ijazat
+    const token = req.headers.get("authorization")?.replace("Bearer ", "");
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!
+    );
+    const { data } = token
+      ? await supabase.auth.getUser(token)
+      : { data: { user: null } };
+    const user = data.user;
+    const isNew =
+      user && Date.now() - new Date(user.created_at).getTime() < 5 * 60 * 1000;
 
-    if (!event || !userEmail) {
-      return NextResponse.json(
-        { ok: false, error: "Missing event or userEmail" },
-        { status: 400 }
-      );
+    if (!user?.email || !isNew) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
+
+    const event: string = "signup";
+    const userEmail = user.email;
+    const userName = String(user.user_metadata?.full_name || "").replace(/[<>&"']/g, "");
 
     // Check if SMTP is configured
     if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {

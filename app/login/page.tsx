@@ -554,6 +554,12 @@ const handleRegister = async (
       return;
     }
 
+    // Naye signup ki email notification
+    fetch("/api/notify", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${data.session.access_token}` },
+    }).catch((err) => console.error("Signup notification failed.", err));
+
     setName("");
     setRegEmail("");
     setRegPass("");
