@@ -157,6 +157,7 @@ async function callPayPal(
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
         "PayPal-Request-Id": requestId,
+        Prefer: "return=representation",
       },
       body: JSON.stringify(body),
       cache: "no-store",
