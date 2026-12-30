@@ -24,14 +24,15 @@ export async function POST(req: NextRequest) {
       ? await supabase.auth.getUser(token)
       : { data: { user: null } };
     const user = data.user;
+    const body: { event?: unknown } = await req.json().catch(() => ({}));
+    const event = body.event === "login" ? "login" : "signup";
+
     const isNew =
       user && Date.now() - new Date(user.created_at).getTime() < 5 * 60 * 1000;
 
-    if (!user?.email || !isNew) {
+    if (!user?.email || (event === "signup" && !isNew)) {
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
-
-    const event: string = "signup";
     const userEmail = user.email;
     const userName = String(user.user_metadata?.full_name || "").replace(/[<>&"']/g, "");
 

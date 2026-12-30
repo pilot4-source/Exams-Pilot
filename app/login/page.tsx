@@ -436,7 +436,7 @@ export default function LoginPage() {
     setExistingAccountError(false);
 
     if (!rememberMe) {
-      setLoginErr("Please select â€˜Remember this deviceâ€™ to continue.");
+      setLoginErr("Please select Ã¢â‚¬ËœRemember this deviceÃ¢â‚¬â„¢ to continue.");
       return;
     }
     if (!emailOk(loginEmail)) {
@@ -454,6 +454,18 @@ export default function LoginPage() {
       if (error || !data.user) {
         setLoginErr("Email or password is incorrect.");
         return;
+      }
+
+      // Existing user login notification (non-blocking)
+      if (data.session?.access_token) {
+        fetch("/api/notify", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${data.session.access_token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ event: "login" }),
+        }).catch((err) => console.error("Login notification failed.", err));
       }
 
       const nextParam = new URLSearchParams(window.location.search).get("next");
@@ -554,10 +566,14 @@ const handleRegister = async (
       return;
     }
 
-    // Naye signup ki email notification
+    // Naye signup ki email notification (non-blocking)
     fetch("/api/notify", {
       method: "POST",
-      headers: { Authorization: `Bearer ${data.session.access_token}` },
+      headers: {
+        Authorization: `Bearer ${data.session.access_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ event: "signup" }),
     }).catch((err) => console.error("Signup notification failed.", err));
 
     setName("");

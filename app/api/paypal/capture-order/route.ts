@@ -7,6 +7,7 @@ import { capturePayPalOrder, getPayPalAccessToken, getPayPalConfig, PayPalApiErr
 import { getVerifiedSupabaseUser } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { Database, Json } from "@/lib/supabase/database.types";
+import { sendMail } from "@/lib/mail";
 
 type OrderRow = Database["public"]["Tables"]["orders"]["Row"];
 type CaptureResult =
@@ -133,6 +134,82 @@ export async function POST(request: Request) {
         message: "PayPal captured the payment; access is still being finalized.",
       },
       { status: 202, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  // PayPal purchase admin notification (best-effort; never blocks payment)
+  try {
+    const adminEmail =
+      process.env.ADMIN_EMAIL ||
+      process.env.FROM_EMAIL ||
+      process.env.SMTP_USER;
+
+    if (
+      adminEmail &&
+      process.env.SMTP_HOST &&
+      process.env.SMTP_USER &&
+      process.env.SMTP_PASS &&
+      user.email
+    ) {
+      const examItems = parseOrderItems(order.items);
+      const customerName =
+        typeof user.user_metadata?.full_name === "string"
+          ? user.user_metadata.full_name
+          : "Not provided";
+
+      const escapeHtml = (value: string) =>
+        value.replace(/[&<>"']/g, (character) => {
+          const entities: Record<string, string> = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          };
+          return entities[character];
+        });
+
+      const examList = examItems
+        .map(
+          (item) =>
+            `<li><strong>${escapeHtml(item.title)}</strong> — ${escapeHtml(item.code)}</li>`,
+        )
+        .join("");
+
+      const amount = `${order.total} ${order.currency}`;
+
+      await sendMail({
+        to: adminEmail,
+        subject: `New PayPal Purchase — Order ${order.paypal_order_id}`,
+        text: [
+          "A PayPal purchase was successfully completed.",
+          `Customer: ${user.email}`,
+          `Name: ${customerName}`,
+          `Order ID: ${order.paypal_order_id}`,
+          `Capture ID: ${capture.captureId}`,
+          `Amount: ${amount}`,
+          "Exams:",
+          ...examItems.map((item) => `${item.title} (${item.code})`),
+        ].join("\n"),
+        html: `
+          <h2>New PayPal Purchase</h2>
+          <p>A PayPal payment was successfully completed.</p>
+          <p><strong>Customer:</strong> ${escapeHtml(user.email)}</p>
+          <p><strong>Name:</strong> ${escapeHtml(customerName)}</p>
+          <p><strong>Order ID:</strong> ${escapeHtml(order.paypal_order_id)}</p>
+          <p><strong>Capture ID:</strong> ${escapeHtml(capture.captureId)}</p>
+          <p><strong>Amount:</strong> ${escapeHtml(amount)}</p>
+          <h3>Purchased Exams</h3>
+          <ul>${examList}</ul>
+        `,
+      });
+    }
+  } catch (notificationError) {
+    console.error(
+      "PayPal purchase admin notification failed.",
+      notificationError instanceof Error
+        ? notificationError.message
+        : "Unknown email error",
     );
   }
 
