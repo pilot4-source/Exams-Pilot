@@ -15,7 +15,7 @@ export default function AdminLogin() {
     e.preventDefault();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) return setError(error.message);
-    router.push("/admin/vendors");
+    router.replace("/admin");
   };
 
   return (

@@ -156,30 +156,37 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
           </div>
 
           <div className="space-y-10">
-            {blog.content.map((section, index) => (
-              <section key={section.heading}>
-                <div className="mb-4 flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-[#0F172A] to-[#65be08] text-sm font-extrabold text-white">
-                    {index + 1}
+            {blog.contentHtml ? (
+              <div
+                className="blog-content"
+                dangerouslySetInnerHTML={{ __html: blog.contentHtml }}
+              />
+            ) : (
+              blog.content.map((section, index) => (
+                <section key={`${section.heading}-${index}`}>
+                  <div className="mb-4 flex items-center gap-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-[#0F172A] to-[#65be08] text-sm font-extrabold text-white">
+                      {index + 1}
+                    </div>
+
+                    <h2 className="text-2xl font-extrabold text-slate-950">
+                      {section.heading}
+                    </h2>
                   </div>
 
-                  <h2 className="text-2xl font-extrabold text-slate-950">
-                    {section.heading}
-                  </h2>
-                </div>
-
-                <div className="space-y-4">
-                  {section.paragraphs.map((paragraph) => (
-                    <p
-                      key={paragraph}
-                      className="text-base leading-8 text-slate-700"
-                    >
-                      {paragraph}
-                    </p>
-                  ))}
-                </div>
-              </section>
-            ))}
+                  <div className="space-y-4">
+                    {section.paragraphs.map((paragraph, paragraphIndex) => (
+                      <p
+                        key={`${paragraphIndex}-${paragraph.slice(0, 40)}`}
+                        className="text-base leading-8 text-slate-700"
+                      >
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
           </div>
 
           <div className="mt-12 rounded-3xl bg-gradient-to-br from-[#0F172A] to-[#65be08] p-7 text-white">

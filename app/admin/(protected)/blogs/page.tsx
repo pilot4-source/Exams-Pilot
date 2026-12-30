@@ -23,7 +23,7 @@ export default function BlogsAdmin() {
         { name: "meta_title", label: "Meta Title" },
         { name: "meta_description", label: "Meta Description", type: "textarea" },
         { name: "keywords", label: "Keywords", type: "csv" },
-        { name: "content", label: "Content", type: "blogtext" },
+        { name: "content_html", label: "Content", type: "richtext" },
       ]}
     />
   );

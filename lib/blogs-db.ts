@@ -1,5 +1,8 @@
+import "server-only";
+
 // Supabase se blogs padhne wale functions (server par chalte hain)
 import { supabasePublic } from "@/lib/supabase/public";
+import { sanitizeBlogHtml } from "@/lib/blog-html";
 
 export type BlogSection = { heading: string; paragraphs: string[] };
 
@@ -17,6 +20,7 @@ export type Blog = {
   metaDescription: string;
   keywords: string[];
   content: BlogSection[];
+  contentHtml: string;
 };
 
 const FALLBACK_IMAGE = "/blogimg.png";
@@ -81,6 +85,7 @@ const toBlog = (b: any): Blog => ({
   metaDescription: b.meta_description ?? "",
   keywords: normalizeKeywords(b.keywords),
   content: normalizeContent(b.content),
+  contentHtml: sanitizeBlogHtml(b.content_html),
 });
 
 export async function getAllBlogs(): Promise<Blog[]> {

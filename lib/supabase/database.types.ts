@@ -24,6 +24,7 @@ export type Database = {
           meta_description: string | null;
           keywords: string[] | null;
           content: Json | null;
+          content_html: string | null;
           created_at: string | null;
         };
         Insert: {
@@ -40,6 +41,7 @@ export type Database = {
           meta_description?: string | null;
           keywords?: string[] | null;
           content?: Json | null;
+          content_html?: string | null;
           created_at?: string | null;
         };
         Update: {
@@ -56,6 +58,7 @@ export type Database = {
           meta_description?: string | null;
           keywords?: string[] | null;
           content?: Json | null;
+          content_html?: string | null;
           created_at?: string | null;
         };
         Relationships: [];
@@ -166,6 +169,7 @@ export type Database = {
           exam_name: string | null;
           exam_code: string | null;
           price: number | null;
+          created_at: string | null;
         };
         Insert: {
           id?: string;
@@ -175,6 +179,7 @@ export type Database = {
           exam_name?: string | null;
           exam_code?: string | null;
           price?: number | null;
+          created_at?: string | null;
         };
         Update: {
           id?: string;
@@ -184,6 +189,7 @@ export type Database = {
           exam_name?: string | null;
           exam_code?: string | null;
           price?: number | null;
+          created_at?: string | null;
         };
         Relationships: [
           {
@@ -216,6 +222,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      is_admin: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
       complete_paypal_order: {
         Args: {
           p_order_id: string;

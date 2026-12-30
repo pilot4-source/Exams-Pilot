@@ -143,6 +143,91 @@
     font-family: var(--font-heading), sans-serif !important;
   }
 }
+
+body.admin-route #tawkchat-container,
+body.admin-route #tawkchat-minified-container,
+body.admin-route [id^="tawk"],
+body.admin-route iframe[src*="tawk.to"] {
+  display: none !important;
+  visibility: hidden !important;
+}
+
+.admin-rich-editor .tiptap {
+  min-height: 16rem;
+  padding: 1rem;
+  outline: none;
+}
+
+.admin-rich-editor .tiptap h2,
+.blog-content h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.35;
+  color: #0f172a;
+}
+
+.admin-rich-editor .tiptap h3,
+.blog-content h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #0f172a;
+}
+
+.admin-rich-editor .tiptap p,
+.blog-content p {
+  margin: 0.75rem 0;
+  line-height: 1.8;
+  color: #334155;
+}
+
+.admin-rich-editor .tiptap ul,
+.admin-rich-editor .tiptap ol,
+.blog-content ul,
+.blog-content ol {
+  margin: 1rem 0;
+  padding-left: 1.75rem;
+  line-height: 1.8;
+  color: #334155;
+}
+
+.admin-rich-editor .tiptap ul,
+.blog-content ul {
+  list-style: disc;
+}
+
+.admin-rich-editor .tiptap ol,
+.blog-content ol {
+  list-style: decimal;
+}
+
+.admin-rich-editor .tiptap blockquote,
+.blog-content blockquote {
+  margin: 1.5rem 0;
+  border-left: 4px solid #65be08;
+  padding: 0.75rem 1rem;
+  background: #f8fafc;
+  color: #475569;
+}
+
+.admin-rich-editor .tiptap a,
+.blog-content a {
+  color: #229d13;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.admin-rich-editor .tiptap img,
+.blog-content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.5rem auto;
+  border-radius: 0.75rem;
+}
+
 /* Make slides stretch and keep proper height */
 .slick-track { display: flex !important; }
 .slick-slide { height: auto !important; }

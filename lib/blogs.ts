@@ -1,6 +1,7 @@
 ﻿import "server-only";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { sanitizeBlogHtml } from "@/lib/blog-html";
 import type { Database, Json } from "@/lib/supabase/database.types";
 
 type BlogRow = Database["public"]["Tables"]["blogs"]["Row"];
@@ -24,6 +25,7 @@ export type Blog = {
   metaDescription: string;
   keywords: string[];
   content: BlogSection[];
+  contentHtml: string;
 };
 
 function formatBlogDate(value: string | null): string {
@@ -86,6 +88,7 @@ function mapBlog(row: BlogRow): Blog {
     metaDescription: row.meta_description ?? row.excerpt ?? "",
     keywords: row.keywords ?? [],
     content: normalizeContent(row.content),
+    contentHtml: sanitizeBlogHtml(row.content_html),
   };
 }
 

@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import RichTextEditor from "@/components/admin/RichTextEditor";
+import { uploadBlogImage } from "@/lib/admin/upload-blog-image";
 
 export type Field = {
   name: string;
   label: string;
-  type?: "text" | "textarea" | "number" | "date" | "select" | "csv" | "json" | "image" | "blogtext";
+  type?: "text" | "textarea" | "number" | "date" | "select" | "csv" | "json" | "image" | "richtext";
   required?: boolean;
   options?: { value: string; label: string }[];
 };
@@ -23,58 +25,84 @@ type Props = {
   labels?: Record<string, (row: Row) => string>; // list mein custom text (jaise vendor ka naam)
 };
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 const PAGE_SIZE = 25;
 
-// Blog content: JSON <-> saada text ("## Heading" aur paragraphs)
-function sectionsToText(value: any): string {
-  if (!Array.isArray(value)) return "";
+function escapeHtml(value: string): string {
   return value
-    .map((s: any) => {
-      if (typeof s === "string") return s;
-      const p = s?.paragraphs ?? s?.paragraph ?? s?.body ?? s?.text;
-      const paras = Array.isArray(p) ? p : typeof p === "string" ? [p] : [];
-      return `## ${s?.heading ?? s?.title ?? ""}\n\n${paras.join("\n\n")}`;
-    })
-    .join("\n\n");
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-function textToSections(text: string) {
-  const sections: { heading: string; paragraphs: string[] }[] = [];
-  let current: { heading: string; paragraphs: string[] } | null = null;
-  for (const block of text.replace(/\r\n/g, "\n").split(/\n\s*\n/)) {
-    const b = block.trim();
-    if (!b) continue;
-    if (b.startsWith("## ")) {
-      const [first, ...rest] = b.split("\n");
-      current = { heading: first.replace(/^##\s*/, "").trim(), paragraphs: [] };
-      sections.push(current);
-      const tail = rest.join(" ").trim();
-      if (tail) current.paragraphs.push(tail);
-    } else {
-      if (!current) {
-        current = { heading: "Introduction", paragraphs: [] };
-        sections.push(current);
-      }
-      current.paragraphs.push(b.replace(/\n/g, " "));
+function sectionsToHtml(value: unknown): string {
+  let sections = value;
+  if (typeof sections === "string") {
+    const rawValue = sections;
+    try {
+      sections = JSON.parse(sections);
+    } catch {
+      return `<p>${escapeHtml(rawValue)}</p>`;
     }
   }
-  return sections;
+  if (!Array.isArray(sections)) return "";
+
+  return sections
+    .map((section: unknown) => {
+      if (typeof section === "string") {
+        return `<p>${escapeHtml(section)}</p>`;
+      }
+      if (!section || typeof section !== "object" || Array.isArray(section)) {
+        return "";
+      }
+
+      const sectionData = section as Record<string, unknown>;
+
+      const heading =
+        typeof sectionData.heading === "string"
+          ? sectionData.heading
+          : typeof sectionData.title === "string"
+            ? sectionData.title
+            : "";
+      const rawParagraphs =
+        sectionData.paragraphs ??
+        sectionData.paragraph ??
+        sectionData.body ??
+        sectionData.text;
+      const paragraphs = Array.isArray(rawParagraphs)
+        ? rawParagraphs.filter(
+            (item): item is string => typeof item === "string"
+          )
+        : typeof rawParagraphs === "string"
+          ? [rawParagraphs]
+          : [];
+
+      return [
+        heading ? `<h2>${escapeHtml(heading)}</h2>` : "",
+        ...paragraphs.map(
+          (paragraph) =>
+            `<p>${escapeHtml(paragraph).replace(/\r?\n/g, "<br>")}</p>`
+        ),
+      ].join("");
+    })
+    .join("");
 }
 
-function toForm(field: Field, value: any): string {
+function toForm(field: Field, value: unknown): string {
   if (value === null || value === undefined) return "";
   if (field.type === "csv") return Array.isArray(value) ? value.join(", ") : "";
-  if (field.type === "json") return JSON.stringify(value, null, 2);
-  if (field.type === "blogtext") return sectionsToText(value);
+  if (field.type === "json") return JSON.stringify(value, null, 2) ?? "";
+  if (field.type === "richtext") return String(value);
   return String(value);
 }
 
-function fromForm(field: Field, value: string): any {
+function fromForm(field: Field, value: string): unknown {
   if (field.type === "number") return value === "" ? null : Number(value);
   if (field.type === "csv") return value.split(",").map((s) => s.trim()).filter(Boolean);
   if (field.type === "json") return value.trim() ? JSON.parse(value) : [];
-  if (field.type === "blogtext") return textToSections(value);
+  if (field.type === "richtext") return value;
   if (field.type === "date") return value || null;
   return value === "" ? null : value;
 }
@@ -83,6 +111,8 @@ export default function AdminCrud({
   table, title, fields, listColumns, searchColumns = [], orderBy = "created_at",
   select = "*", labels = {},
 }: Props) {
+  // The generated Supabase types cannot model AdminCrud's runtime-selected table.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const supabase = createSupabaseBrowserClient() as any;
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
@@ -95,22 +125,25 @@ export default function AdminCrud({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("new") !== "1") return;
+
+    setForm(Object.fromEntries(fields.map((field) => [field.name, ""])));
+    setEditingId("new");
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, [fields]);
+
   const uploadImage = async (fieldName: string, file: File) => {
     setUploading(fieldName);
     try {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-      const base =
-        file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "image";
-      const path = `${Date.now()}-${base}.${ext}`;
-      const { error } = await supabase.storage
-        .from("blog-images")
-        .upload(path, file, { cacheControl: "31536000", upsert: false });
-      if (error) throw error;
-      const { data } = supabase.storage.from("blog-images").getPublicUrl(path);
-      setForm((p) => ({ ...p, [fieldName]: data.publicUrl }));
+      const publicUrl = await uploadBlogImage(file);
+      setForm((p) => ({ ...p, [fieldName]: publicUrl }));
       toast.success("Image upload ho gayi");
-    } catch (err: any) {
-      toast.error(err.message || "Image upload nahi hui");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Image upload nahi hui"
+      );
     } finally {
       setUploading(null);
     }
@@ -134,7 +167,7 @@ export default function AdminCrud({
     setRows((data as unknown as Row[]) ?? []);
     setTotal(count ?? 0);
     setLoading(false);
-  }, [table, select, orderBy, page, query, searchColumns]);
+  }, [supabase, table, select, orderBy, page, query, searchColumns]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -143,7 +176,21 @@ export default function AdminCrud({
     setEditingId("new");
   };
   const openEdit = (row: Row) => {
-    setForm(Object.fromEntries(fields.map((f) => [f.name, toForm(f, row[f.name])])));
+    if (typeof row.id !== "string") {
+      toast.error("Unable to edit a record without an id.");
+      return;
+    }
+
+    setForm(
+      Object.fromEntries(
+        fields.map((f) => [
+          f.name,
+          f.type === "richtext" && !row[f.name]
+            ? sectionsToHtml(row.content)
+            : toForm(f, row[f.name]),
+        ])
+      )
+    );
     setEditingId(row.id);
   };
 
@@ -161,14 +208,22 @@ export default function AdminCrud({
       toast.success("Saved");
       setEditingId(null);
       load();
-    } catch (err: any) {
-      toast.error(err.message || "Save nahi hua (JSON check karein)");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Save nahi hua (JSON check karein)"
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async (row: Row) => {
+    if (typeof row.id !== "string") {
+      toast.error("Unable to delete a record without an id.");
+      return;
+    }
     if (!confirm("Pakka delete karna hai?")) return;
     const { error } = await supabase.from(table).delete().eq("id", row.id);
     if (error) return toast.error(error.message);
@@ -217,8 +272,11 @@ export default function AdminCrud({
             ) : rows.length === 0 ? (
               <tr><td className="px-3 py-6 text-center text-slate-500" colSpan={listColumns.length + 1}>Koi record nahi mila</td></tr>
             ) : (
-              rows.map((row) => (
-                <tr key={row.id} className="border-t">
+              rows.map((row, index) => (
+                <tr
+                  key={typeof row.id === "string" ? row.id : index}
+                  className="border-t"
+                >
                   {listColumns.map((c) => (
                     <td key={c} className="max-w-[280px] truncate px-3 py-2">
                       {labels[c] ? labels[c](row) : String(row[c] ?? "")}
@@ -246,11 +304,18 @@ export default function AdminCrud({
       {editingId && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
           <form onSubmit={save} className="my-8 w-full max-w-2xl space-y-4 rounded bg-white p-6">
-            <h2 className="text-xl font-semibold">{editingId === "new" ? "Add" : "Edit"} â€” {title}</h2>
+            <h2 className="text-xl font-semibold">{editingId === "new" ? "Add" : "Edit"} — {title}</h2>
             {fields.map((f) => (
               <div key={f.name}>
                 <label className="mb-1 block text-sm font-medium">{f.label}</label>
-                {f.type === "image" ? (
+                {f.type === "richtext" ? (
+                  <RichTextEditor
+                    value={form[f.name] ?? ""}
+                    onChange={(value) =>
+                      setForm((current) => ({ ...current, [f.name]: value }))
+                    }
+                  />
+                ) : f.type === "image" ? (
                   <div className="space-y-2">
                     <input
                       className={input}
@@ -272,10 +337,10 @@ export default function AdminCrud({
                       <img src={form[f.name]} alt="preview" className="h-24 rounded border object-cover" />
                     )}
                   </div>
-                ) : f.type === "textarea" || f.type === "json" || f.type === "blogtext" ? (
+                ) : f.type === "textarea" || f.type === "json" ? (
                   <textarea
                     className={input + (f.type === "json" ? " font-mono" : "")}
-                    rows={f.type === "json" ? 10 : f.type === "blogtext" ? 18 : 4}
+                    rows={f.type === "json" ? 10 : 4}
                     required={f.required}
                     value={form[f.name] ?? ""}
                     onChange={(e) => setForm({ ...form, [f.name]: e.target.value })}
@@ -297,11 +362,6 @@ export default function AdminCrud({
                   />
                 )}
                 {f.type === "csv" && <p className="mt-1 text-xs text-slate-500">Comma se alag karein</p>}
-                {f.type === "blogtext" && (
-                  <p className="mt-1 text-xs text-slate-500">
-                    Heading ke liye line ki shuruaat mein "## " likhein. Paragraphs ke darmiyan ek khaali line chhorein.
-                  </p>
-                )}
               </div>
             ))}
             <div className="flex justify-end gap-3">
