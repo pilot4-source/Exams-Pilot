@@ -5,10 +5,17 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
 import type { Exam } from "@/lib/catalog";
+import type { ExamDate } from "@/lib/exam-date";
 import AddToCartButton from "../AddToCartButton";
 import ExamTabs from "./exams/ExamTabs";
 
-export default function ExamDetailView({ exam }: { exam: Exam }) {
+export default function ExamDetailView({
+  exam,
+  examDate,
+}: {
+  exam: Exam;
+  examDate: ExamDate;
+}) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const imageRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -142,7 +149,7 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
                     <path d="m1 9 4-4-4-4" />
                   </svg>
                   <span className="ml-1 text-sm font-bold text-slate-900 md:ml-2">
-                    {exam.examcode} Exam PDF {new Date().getFullYear()} - {exam.examcertification}
+                    {exam.examcode} Exam PDF {examDate.year} - {exam.examcertification}
                   </span>
                 </div>
               </li>
@@ -186,7 +193,7 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
                 </div>
 
                 <h1 className="text-[30px] font-extrabold leading-[38px] tracking-[-0.03em] text-slate-950  sm:leading-[50px]  lg:leading-[54px]  xl:leading-[58px]">
-                  {exam.examtitle} {new Date().getFullYear()}
+                  {exam.examtitle} {examDate.year}
                 </h1>
 
                <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11px] sm:text-sm">
@@ -202,26 +209,15 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
   <span className="hidden h-4 w-px bg-slate-400 sm:block" />
 
   {/* Updated */}
-  <span
-    suppressHydrationWarning
-    className="whitespace-nowrap text-slate-600"
-  >
+  <span className="whitespace-nowrap text-slate-600">
     <strong className="font-bold text-slate-950">Updated:</strong>{" "}
 
     <span className="sm:hidden">
-      {new Date().toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      })}
+      {examDate.short}
     </span>
 
     <span className="hidden sm:inline">
-      {new Date().toLocaleDateString("en-US", {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      })}
+      {examDate.long}
     </span>
   </span>
 
@@ -418,7 +414,7 @@ export default function ExamDetailView({ exam }: { exam: Exam }) {
           {/* Tabs */}
           <div ref={tabsRef} className="mt-10 sm:mt-12 lg:mt-14">
             <div className="rounded-[28px] border border-slate-200 bg-white p-4 shadow-sm sm:p-6 lg:p-8">
-              <ExamTabs exam={exam} examCode={exam.examcode} />
+              <ExamTabs exam={exam} examCode={exam.examcode} examYear={examDate.year} />
             </div>
           </div>
         </div>

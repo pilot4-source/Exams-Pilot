@@ -10,9 +10,11 @@ type TabType = "info" | "reviews" | "faq";
 export default function ExamTabs({
   exam,
   examCode,
+  examYear,
 }: {
   exam: Exam;
   examCode: string;
+  examYear: number;
 }) {
   const [tab, setTab] = useState<TabType>("info");
 
@@ -145,7 +147,7 @@ export default function ExamTabs({
                 </div>
 
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">Q3: Is the ExamsPilot {exam.examcode} practice test updated for 2026?</h3>
+                  <h3 className="text-lg font-bold text-slate-900">Q3: Is the ExamsPilot {exam.examcode} practice test updated for {examYear}?</h3>
                   <p className="mt-2 text-sm leading-7 text-slate-600">A: Yes. Our {exam.examcode} study material and practice exam are reviewed and updated regularly to stay aligned with {exam.follower}'s current exam objectives — so you're never studying outdated content.</p>
                 </div>
 

@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getExamBySlugDb } from "@/lib/catalog-db";
+import { getExamDate } from "@/lib/exam-date";
 import ExamDetailView from "@/components/exams/ExamDetailView";
 
 export const revalidate = 60;
@@ -39,5 +40,5 @@ export default async function ExamDetailNested({
     return redirect(`/exams/${vendorFromData}/${exam.slug}`);
   }
 
-  return <ExamDetailView exam={exam} />;
+  return <ExamDetailView exam={exam} examDate={getExamDate()} />;
 }
