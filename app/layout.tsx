@@ -109,8 +109,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`${lato.variable} ${roboto.variable} ${roboto.className}`}>
         <NextTopLoader color="#65be08" showSpinner={false} />
         <CartProvider>
-          <PublicChrome />
-          {children}
+          <PublicChrome>{children}</PublicChrome>
           <Toaster position="top-right" toastOptions={{ duration: 4000 }} />
         </CartProvider>
       </body>

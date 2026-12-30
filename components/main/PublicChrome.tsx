@@ -11,7 +11,7 @@ type TawkApi = {
   showWidget?: () => void;
 };
 
-export default function PublicChrome() {
+export default function PublicChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
@@ -28,11 +28,12 @@ export default function PublicChrome() {
     return () => document.body.classList.remove("admin-route");
   }, [isAdminRoute]);
 
-  if (isAdminRoute) return null;
+  if (isAdminRoute) return <>{children}</>;
 
   return (
     <>
       <Navbar />
+      {children}
       <Footer />
       <Script id="tawk-to" strategy="afterInteractive">
         {`
